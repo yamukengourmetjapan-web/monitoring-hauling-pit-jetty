@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { formatID, ROADIQ_PRIORITY_ALERT, ROADIQ_PRIORITY_WATCH, ROADIQ_PRIORITY_MAX } from '../lib/constants';
 
 export interface MapPosition {
   imei: string;
@@ -38,12 +39,24 @@ const BASEMAPS = {
 } as const;
 type BasemapKey = keyof typeof BASEMAPS;
 
-// Warna segmen jalan ikut skor prioritas ROADIQ.
+// Warna segmen jalan ikut skor prioritas ROADIQ (skala 0–10, SATU sumber
+// kebenaran di lib/constants.ts — ikut V0Algorithm: ambang 3,0).
 function segmentColor(priorityScore: number | null | undefined): string {
   if (priorityScore == null) return '#0e7490'; // Biru: skor ROADIQ belum ada.
-  if (priorityScore < 0.35) return '#15803d'; // Hijau: kondisi relatif baik.
-  if (priorityScore <= 0.65) return '#ca8a04'; // Kuning: pantau.
+  if (priorityScore < ROADIQ_PRIORITY_WATCH) return '#15803d'; // Hijau: kondisi relatif baik.
+  if (priorityScore < ROADIQ_PRIORITY_ALERT) return '#ca8a04'; // Kuning: pantau.
   return '#b91c1c'; // Merah: perbaiki dulu.
+}
+
+// Escape string sebelum disisipkan ke HTML popup Leaflet — label/IMEI/kode DT
+// berasal dari data (bisa berisi karakter HTML) dan bindPopup memakai innerHTML.
+function escapeHtml(value: string | null | undefined): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 // Peta Leaflet + OpenStreetMap / satelit Esri (gratis, tanpa API key).
@@ -112,16 +125,16 @@ export default function LiveMap({ positions, route, pit, jetty, demoCorridor, se
       }
       const bounds: [number, number][] = [];
       const dot = (color: string, label: string) => L.divIcon({
-        className: '', html: `<div style="background:${color};color:#fff;font-weight:700;font-size:11px;padding:3px 7px;border-radius:999px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);white-space:nowrap;">${label}</div>`,
+        className: '', html: `<div style="background:${color};color:#fff;font-weight:700;font-size:11px;padding:3px 7px;border-radius:999px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);white-space:nowrap;">${escapeHtml(label)}</div>`,
       });
       if (pit) {
         L.marker([pit.lat, pit.lng], { icon: dot('#0e7490', 'PIT' + (demoCorridor ? ' (contoh)' : '')) }).addTo(map)
-          .bindPopup(`<b>${pit.label}</b><br/>Titik loading${demoCorridor ? ' — CONTOH, ganti dengan koordinat survei' : ''}`);
+          .bindPopup(`<b>${escapeHtml(pit.label)}</b><br/>Titik loading${demoCorridor ? ' — CONTOH, ganti dengan koordinat survei' : ''}`);
         bounds.push([pit.lat, pit.lng]);
       }
       if (jetty) {
         L.marker([jetty.lat, jetty.lng], { icon: dot('#b45309', 'JETTY' + (demoCorridor ? ' (contoh)' : '')) }).addTo(map)
-          .bindPopup(`<b>${jetty.label}</b><br/>Titik bongkar${demoCorridor ? ' — CONTOH, ganti dengan koordinat survei' : ''}`);
+          .bindPopup(`<b>${escapeHtml(jetty.label)}</b><br/>Titik bongkar${demoCorridor ? ' — CONTOH, ganti dengan koordinat survei' : ''}`);
         bounds.push([jetty.lat, jetty.lng]);
       }
       if (pit && jetty) {
@@ -149,7 +162,7 @@ export default function LiveMap({ positions, route, pit, jetty, demoCorridor, se
         const score = s.priority_score ?? null;
         const obs = s.observation_count ?? s.sample_count ?? null;
         const popup = `<b>Segmen ${s.segment_no}</b><br/>` +
-          `Skor prioritas: ${score != null ? Number(score).toFixed(2) : '— (skor ROADIQ belum ada)'}<br/>` +
+          `Skor prioritas: ${score != null ? formatID(Number(score), 2) : '— (skor ROADIQ belum ada)'}<br/>` +
           `Kecepatan rata-rata: ${s.avg_speed_kmh != null ? `${s.avg_speed_kmh} km/jam` : '—'}<br/>` +
           (obs != null ? `Observasi: ${obs}` : '');
         L.polyline(points, { color: segmentColor(score), weight: 5, opacity: 0.9 }).addTo(segmentGroup).bindPopup(popup);
@@ -158,8 +171,9 @@ export default function LiveMap({ positions, route, pit, jetty, demoCorridor, se
       segmentGroupRef.current = segmentGroup;
       positions.forEach((p) => {
         const over = p.speed_kmh > 40;
-        L.marker([p.lat, p.lng], { icon: dot(over ? '#b91c1c' : '#15803d', `${p.dt_code ?? p.imei} · ${p.speed_kmh} km/jam`) }).addTo(map)
-          .bindPopup(`<b>${p.dt_code ?? p.imei}</b><br/>Kecepatan: ${p.speed_kmh} km/jam<br/>Status: ${p.load_status ?? 'Tidak diketahui'}<br/>Terakhir: ${new Date(p.recorded_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB<br/>IMEI: ${p.imei}`);
+        const label = `${p.dt_code ?? p.imei} · ${p.speed_kmh} km/jam`;
+        L.marker([p.lat, p.lng], { icon: dot(over ? '#b91c1c' : '#15803d', label) }).addTo(map)
+          .bindPopup(`<b>${escapeHtml(p.dt_code ?? p.imei)}</b><br/>Kecepatan: ${escapeHtml(String(p.speed_kmh))} km/jam<br/>Status: ${escapeHtml(p.load_status ?? 'Tidak diketahui')}<br/>Terakhir: ${escapeHtml(new Date(p.recorded_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))} WIB<br/>IMEI: ${escapeHtml(p.imei)}`);
         bounds.push([p.lat, p.lng]);
       });
       if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30] });
@@ -173,9 +187,9 @@ export default function LiveMap({ positions, route, pit, jetty, demoCorridor, se
         <button type="button" className="btn secondary small" aria-pressed={basemap === 'osm'} disabled={basemap === 'osm'} onClick={() => setBasemap('osm')}>Peta</button>
         <button type="button" className="btn secondary small" aria-pressed={basemap === 'sat'} disabled={basemap === 'sat'} onClick={() => setBasemap('sat')}>Satelit</button>
         <span className="muted" style={{ fontSize: 13 }}>
-          Segmen jalan: <span style={{ color: '#15803d' }}>■</span> baik &nbsp;
-          <span style={{ color: '#ca8a04' }}>■</span> pantau &nbsp;
-          <span style={{ color: '#b91c1c' }}>■</span> perbaiki dulu &nbsp;
+          Segmen jalan (skor ROADIQ 0–{ROADIQ_PRIORITY_MAX}): <span style={{ color: '#15803d' }}>■</span> baik (&lt;{formatID(ROADIQ_PRIORITY_WATCH, 1)}) &nbsp;
+          <span style={{ color: '#ca8a04' }}>■</span> pantau ({formatID(ROADIQ_PRIORITY_WATCH, 1)}–&lt;{formatID(ROADIQ_PRIORITY_ALERT, 1)}) &nbsp;
+          <span style={{ color: '#b91c1c' }}>■</span> perbaiki dulu (≥{formatID(ROADIQ_PRIORITY_ALERT, 1)}) &nbsp;
           <span style={{ color: '#0e7490' }}>■</span> skor belum ada
         </span>
       </div>

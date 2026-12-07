@@ -7,7 +7,8 @@
 // PDF yang diterbitkan dicatat di tabel violation_letters (bila Supabase terhubung).
 // Mode demo (Supabase belum dikonfigurasi): PDF dibuat dari data contoh seed.
 import { NextResponse } from 'next/server';
-import { getSupabaseAdmin } from '../../../../../lib/supabase';
+import { getSupabaseAdmin, getRequestUser } from '../../../../../lib/supabase';
+import { todayWIBISO } from '../../../../../lib/constants';
 import {
   buildViolationPdfBuffer, letterNoFor,
   type ViolationPdfData, type ViolationHistoryItem,
@@ -26,9 +27,24 @@ function historyFrom(rows: { created_at: string; type: string; message: string }
   }));
 }
 
-export async function GET(_req: Request, ctx: { params: { id: string } }) {
+export async function GET(req: Request, ctx: { params: { id: string } }) {
   const id = ctx.params.id;
   const admin = getSupabaseAdmin();
+
+  // Auth (B1): bila Supabase terkonfigurasi, PDF surat peringatan hanya
+  // untuk user login (token sesi via Authorization: Bearer <access_token>).
+  // <a href> biasa tidak bisa melampirkan header — halaman HSE memakai
+  // tombol yang fetch dengan fetchWithAuth lalu mengunduh blob (lihat
+  // app/hse/page.tsx). Mode demo (admin null) tetap tanpa auth.
+  if (admin) {
+    const user = await getRequestUser(req);
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Butuh login: PDF surat peringatan hanya untuk user yang sudah login. Buka lewat tombol "Unduh PDF" di halaman HSE setelah login.' },
+        { status: 401 },
+      );
+    }
+  }
 
   let data: ViolationPdfData | null = null;
   let letterNo = '';
@@ -43,7 +59,7 @@ export async function GET(_req: Request, ctx: { params: { id: string } }) {
     const history: ViolationHistoryItem[] = [];
     data = {
       nomor_surat: letterNo,
-      tanggal_terbit: new Date().toISOString().slice(0, 10),
+      tanggal_terbit: todayWIBISO(),
       driver: rem.driver ?? 'BELUM DIKONFIRMASI',
       dt_code: rem.dt_code,
       vendor: rem.vendor,
@@ -83,17 +99,27 @@ export async function GET(_req: Request, ctx: { params: { id: string } }) {
       trip = t.data ?? null;
       wb = Array.isArray(trip?.weighbridge) ? trip.weighbridge[0] : trip?.weighbridge;
     }
-    // Event overspeed terkait (bila jenis OVERSPEED): cari event terbaru untuk DT ini
+    // (B6) Event overspeed HANYA yang tertaut ke reminder ini via
+    // reminders.overspeed_event_id (diisi gps-poll saat reminder dibuat,
+    // migrasi 003). JANGAN ambil "event terbaru DT ini" dan JANGAN filter
+    // berdasarkan driver_name — keduanya mencampur pelanggaran lain.
+    // Reminder lama tanpa tautan (sebelum migrasi 003): os tetap null dan
+    // PDF hanya memakai field reminder itu sendiri (angka tampil '—',
+    // bukan angka event orang lain).
     let os: any = null;
-    if (rem.type === 'OVERSPEED') {
+    if (rem.type === 'OVERSPEED' && rem.overspeed_event_id) {
       const o = await admin.from('overspeed_events').select('*')
-        .eq('dt_code', rem.dt_code).order('created_at', { ascending: false }).limit(1);
-      os = o.data?.[0] ?? null;
+        .eq('id', rem.overspeed_event_id).maybeSingle();
+      os = o.data ?? null;
     }
-    // Riwayat pelanggaran driver yang sama (selain reminder ini)
+    // Riwayat pelanggaran: cakupannya SATU DT (dt_code), bukan driver_name.
+    // Filter driver_name dulu mencampur semua reminder 'BELUM DIKONFIRMASI'
+    // (driver_name null) dari semua DT. Riwayat per-DT tetap bisa berisi
+    // beberapa driver, tapi itu riwayat kendaraan yang sama — bukan campur
+    // antar DT.
     const hist: any[] = [];
     const h1 = await admin.from('reminders').select('created_at,type,message')
-      .eq('driver_name', rem.driver_name).neq('id', id).order('created_at', { ascending: false }).limit(10);
+      .eq('dt_code', rem.dt_code).neq('id', id).order('created_at', { ascending: false }).limit(10);
     hist.push(...(h1.data ?? []));
     const h2 = await admin.from('overspeed_events').select('created_at,speed_kmh,limit_kmh,zone')
       .eq('dt_code', rem.dt_code).order('created_at', { ascending: false }).limit(5);
@@ -106,9 +132,12 @@ export async function GET(_req: Request, ctx: { params: { id: string } }) {
     const netto = Number(wb?.netto_ton ?? 0);
     const speed = Number(os?.speed_kmh ?? 0);
     const limit = Number(os?.limit_kmh ?? 0);
+    // Bila tidak ada event tertaut, JANGAN tampilkan "0 km/jam" — itu
+    // angka karangan. Tampilkan '—' (data pelanggaran tidak tertaut).
+    const noLinkedEvent = rem.type === 'OVERSPEED' && !os;
     data = {
       nomor_surat: letterNo,
-      tanggal_terbit: new Date().toISOString().slice(0, 10),
+      tanggal_terbit: todayWIBISO(),
       driver: rem.driver_name ?? 'BELUM DIKONFIRMASI',
       dt_code: rem.dt_code,
       vendor: rem.vendor_name ?? trip?.master_vendors?.name ?? '—',
@@ -117,9 +146,9 @@ export async function GET(_req: Request, ctx: { params: { id: string } }) {
       seam: trip?.master_seams?.code ?? '—',
       quality: trip?.master_qualities?.code ?? '—',
       jenis: rem.type,
-      batas: rem.type === 'OVERWEIGHT' ? `${fmtTon(capacity)} (kapasitas DT)` : `${limit} km/jam`,
-      aktual: rem.type === 'OVERWEIGHT' ? fmtTon(netto) : `${speed} km/jam`,
-      selisih: rem.type === 'OVERWEIGHT' ? `+${fmtTon(Math.max(0, netto - capacity))}` : `+${Math.max(0, speed - limit)} km/jam`,
+      batas: rem.type === 'OVERWEIGHT' ? `${fmtTon(capacity)} (kapasitas DT)` : noLinkedEvent ? '—' : `${limit} km/jam`,
+      aktual: rem.type === 'OVERWEIGHT' ? fmtTon(netto) : noLinkedEvent ? '—' : `${speed} km/jam`,
+      selisih: rem.type === 'OVERWEIGHT' ? `+${fmtTon(Math.max(0, netto - capacity))}` : noLinkedEvent ? '—' : `+${Math.max(0, speed - limit)} km/jam`,
       zona: os?.zone ?? (rem.type === 'OVERWEIGHT' ? 'Jetty (area timbang)' : '—'),
       lokasi_detail: os?.location ?? `Jembatan Timbang ${wb?.tempat_timbang ?? 'WB1'} — Jetty`,
       koordinat: os?.location ?? null, // format "lat -1,12345, lng 114,54321" dari GPS (titik desimal standar koordinat)
@@ -131,11 +160,17 @@ export async function GET(_req: Request, ctx: { params: { id: string } }) {
       jumlah_pelanggaran_sebelumnya: hist.length,
     };
 
-    // Catat penerbitan PDF (satu surat per reminder; abaikan bila sudah tercatat)
-    await admin.from('violation_letters').upsert(
+    // Catat penerbitan PDF (satu surat per reminder; abaikan bila sudah tercatat).
+    // Degrade gracefully: bila GRANT/policy violation_letters belum benar
+    // (migrasi 003 belum diterapkan), pencatatan gagal tapi PDF tetap
+    // diterbitkan — jangan 500-kan suratnya karena tabel log.
+    const { error: letterErr } = await admin.from('violation_letters').upsert(
       { reminder_id: id, letter_no: letterNo },
       { onConflict: 'reminder_id' },
     );
+    if (letterErr) {
+      console.error(`[pdf] gagal mencatat violation_letters untuk reminder ${id}: ${letterErr.message} (cek migrasi 003 / GRANT)`);
+    }
   }
 
   if (!data) return NextResponse.json({ error: 'Gagal menyusun data surat.' }, { status: 500 });

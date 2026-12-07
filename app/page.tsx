@@ -2,9 +2,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadTrips, loadReminders, loadSettings, loadDailyTargets, demoMode, type TripView, type ReminderView, type SettingsView, type DailyTarget } from '../lib/store';
 import { computeDayProgress } from '../lib/progress';
+import { fetchWithAuth } from '../lib/supabase';
 import { eomPeriodStart, eomLabel, eomKey, dateInEom } from '../lib/eom';
 import { BarChart } from '../components/Charts';
-import { DAILY_TARGET_TON_DEFAULT, CYCLE_STAGE_PARKING_HOURS, formatTon, todayWIB } from '../lib/constants';
+import { DAILY_TARGET_TON_DEFAULT, CYCLE_STAGE_PARKING_HOURS, formatTon, formatID, todayWIB } from '../lib/constants';
 
 function avgStage(trips: TripView[], key: 'loading_h' | 'haul_loaded_h' | 'dumping_h' | 'return_empty_h'): number | null {
   const vals = trips.map((t) => t[key]).filter((v): v is number => typeof v === 'number' && v > 0 && v <= CYCLE_STAGE_PARKING_HOURS);
@@ -25,7 +26,7 @@ export default function Dashboard() {
     setTrips(t); setReminders(r); setSettings(s); setDailyTargets(dt);
     setUpdatedAt(new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' }));
     try {
-      const res = await fetch('/api/gps-poll', { cache: 'no-store' });
+      const res = await fetchWithAuth('/api/gps-poll', { cache: 'no-store' });
       if (res.ok) { const j = await res.json(); setGps({ status: j.status, message: j.message }); }
     } catch { /* GPS opsional */ }
   }, []);
@@ -186,7 +187,7 @@ export default function Dashboard() {
           {byShift.map(([shift, v]) => (
             <div key={shift} className="bar-row"><span className="lbl">{shift}</span>
               <div className="bar"><div style={{ width: `${Math.min(100, ((v.ls + v.hs) / Math.max(1, totalTon)) * 100)}%` }} /></div>
-              <span className="val">LS {v.ls.toFixed(1)} · HS {v.hs.toFixed(1)}</span></div>
+              <span className="val">LS {formatID(v.ls, 1)} · HS {formatID(v.hs, 1)}</span></div>
           ))}
           {byShift.length === 0 && <p className="muted">Belum ada data.</p>}
         </div>
@@ -196,7 +197,7 @@ export default function Dashboard() {
           {stages.map((s) => (
             <div key={s.label} className="bar-row"><span className="lbl">{s.label}</span>
               <div className="bar"><div style={{ width: `${Math.min(100, ((s.v ?? 0) / 3) * 100)}%` }} /></div>
-              <span className="val">{s.v == null ? '—' : `${s.v.toFixed(2)} jam`}</span></div>
+              <span className="val">{s.v == null ? '—' : `${formatID(s.v, 2)} jam`}</span></div>
           ))}
         </div>
       </div>

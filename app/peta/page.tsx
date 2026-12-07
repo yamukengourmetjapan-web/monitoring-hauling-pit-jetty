@@ -1,9 +1,9 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { getSupabase, isSupabaseConfigured } from '../../lib/supabase';
+import { getSupabase, fetchWithAuth, isSupabaseConfigured } from '../../lib/supabase';
 import { loadTrips, type TripView } from '../../lib/store';
-import { formatWIB } from '../../lib/constants';
+import { formatWIB, todayWIBISO } from '../../lib/constants';
 
 const LiveMap = dynamic(() => import('../../components/LiveMap'), { ssr: false });
 
@@ -18,18 +18,18 @@ export default function PetaPage() {
   const [selectedImei, setSelectedImei] = useState('');
   const [trips, setTrips] = useState<TripView[]>([]);
   const [settings, setSettings] = useState<{ pit_lat: number | null; pit_lng: number | null; jetty_lat: number | null; jetty_lng: number | null } | null>(null);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayWIBISO();
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch('/api/gps-positions', { cache: 'no-store' });
+      const res = await fetchWithAuth('/api/gps-positions', { cache: 'no-store' });
       const j = await res.json();
       setConfigured(!!j.configured);
       setStatus(j.message ?? j.status ?? '');
       setPositions(j.positions ?? []);
     } catch { setStatus('Gagal memuat posisi GPS.'); }
     try {
-      const segRes = await fetch('/api/road-segments', { cache: 'no-store' });
+      const segRes = await fetchWithAuth('/api/road-segments', { cache: 'no-store' });
       const segJson = await segRes.json();
       setSegments(segJson.segments ?? []);
     } catch { setSegments([]); }
@@ -47,7 +47,7 @@ export default function PetaPage() {
     setSelectedImei(imei);
     if (!imei) { setRoute([]); return; }
     try {
-      const res = await fetch(`/api/gps-positions?imei=${encodeURIComponent(imei)}&date=${today}`, { cache: 'no-store' });
+      const res = await fetchWithAuth(`/api/gps-positions?imei=${encodeURIComponent(imei)}&date=${today}`, { cache: 'no-store' });
       const j = await res.json();
       setRoute((j.route ?? []).map((p: any) => ({ lat: Number(p.lat), lng: Number(p.lng) })));
     } catch { setRoute([]); }

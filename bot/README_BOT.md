@@ -89,7 +89,7 @@ crontab -e
 # * * * * * cd /home/user/monitoring-hauling-deploy/bot && /usr/bin/python3 bot.py >> bot.log 2>&1
 ```
 
-### Linux / VPS — systemd (mode loop, restart otomatis)
+### Linux / VPS — systemd (sekali jalan per menit via timer)
 
 ```bash
 sudo cp cron/bot.service /etc/systemd/system/bot-pemantau.service

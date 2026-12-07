@@ -93,6 +93,28 @@ export const CYCLE_STAGE_PARKING_HOURS = 12; // tahap >12 jam dikeluarkan sebaga
 export function formatTon(ton: number): string {
   return ton.toLocaleString('id-ID', { maximumFractionDigits: 2 });
 }
+// Format angka gaya Indonesia (koma desimal) dengan jumlah digit tetap —
+// pengganti .toFixed() yang bertitik. Contoh: formatID(30.49, 2) = "30,49".
+export function formatID(value: number, digits: number): string {
+  return value.toLocaleString('id-ID', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+// Tanggal hari ini (YYYY-MM-DD) dalam WIB — untuk <input type="date">.
+// JANGAN new Date().toISOString().slice(0,10): itu tanggal UTC, salah tanggal
+// pukul 00:00–06:59 WIB.
+export function todayWIBISO(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+}
+
+// ---------- Skala skor prioritas ROADIQ — SATU sumber kebenaran ----------
+// Skala 0–10, ikut V0Algorithm.kt (ROADIQ): priority =
+// 0,65*p90 + 0,25*median + 0,10*min(3, highCount*1,5), di-coerce 0–10;
+// ANOMALY_THRESHOLD = 3.0; segmen jadi PRIORITY_ROAD_SEGMENT bila
+// priority >= 3.0 dan ada window high-score. Contoh nyata: SHP 3,642406,
+// docs/ROADIQ_INGEST.md menyebut 8,75. JANGAN pakai ambang skala 0–1
+// (0,35/0,65) — hampir semua segmen jadi merah.
+export const ROADIQ_PRIORITY_MAX = 10;
+export const ROADIQ_PRIORITY_ALERT = 3.0; // = ANOMALY_THRESHOLD V0: "Perbaiki dulu".
+export const ROADIQ_PRIORITY_WATCH = 1.5; // batas bawah "Pantau" (UI saja: setengah ambang V0).
 export function formatWIB(d: string | Date): string {
   const date = typeof d === 'string' ? new Date(d) : d;
   return new Intl.DateTimeFormat('id-ID', {

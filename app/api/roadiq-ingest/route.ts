@@ -58,18 +58,36 @@ function stableHash(text: string): number {
   return Math.abs(h);
 }
 
-// Turunkan segment_no (int, unique di tabel road_segments) dari segment_id.
-// Urutan prioritas:
-//  1. Angka di dalam segment_id, contoh "seg-12" -> 12.
+// Turunkan segment_no (int) dari segment_id.
+// ID segmen ROADIQ asli berbentuk "$tripId:segment:$segmentIndex" dengan
+// tripId UUID, contoh "723fce58-6b80-4602-a500-3081596b0c53:segment:18".
+// Angka PERTAMA string itu (723, dari UUID) BUKAN nomor segmen — dulu
+// semua segmen satu trip jadi segment_no 723 dan bentrok di constraint
+// unique(segment_no) -> ON CONFLICT error -> HTTP 500. Urutan sekarang:
+//  1. Angka SETELAH "segment:" — "…:segment:18" -> 18, "seg-12" -> 12
+//     (diambil kelompok angka TERAKHIR bila tidak ada awalan "segment:").
 //  2. Kalau segment_id ada tapi tidak mengandung angka -> hash stabil
-//     dari segment_id, modulo 1.000.000 + 1 (tetap dalam int, > 0).
+//     (FNV-1a) dari segment_id, modulo 1.000.000 + 1.
 //  3. Kalau segment_id tidak ada -> urutan segmen di request (mulai 1).
+// segment_no TIDAK lagi identitas segmen: identitasnya segment_key
+// (segment_id asli, unique — migrasi 002). segment_no boleh sama antar
+// trip (mis. dua trip sama-sama punya segmen 18) karena sejak migrasi 003
+// unique(segment_no) global diganti partial unique index yang hanya
+// berlaku untuk baris GPS (segment_key IS NULL). Nilai dijaga dalam
+// int32 Postgres (<= 2.147.483.647); kalau melebihi, dipotong modulo.
+const INT32_MAX = 2147483647;
 function deriveSegmentNo(segmentId: string | null, index: number): number {
   if (segmentId) {
-    const m = segmentId.match(/\d+/);
-    if (m) {
-      const n = parseInt(m[0], 10);
-      if (Number.isSafeInteger(n) && n > 0) return n;
+    const afterSegment = segmentId.match(/segment:(\d+)/);
+    const groups = segmentId.match(/\d+/g);
+    const raw = afterSegment?.[1] ?? (groups ? groups[groups.length - 1] : undefined);
+    if (raw !== undefined) {
+      const n = parseInt(raw, 10);
+      if (Number.isSafeInteger(n) && n > 0) {
+        if (n <= INT32_MAX) return n;
+        return (n % 1000000000) + 1; // overflow int32 -> potong, tetap > 0
+      }
+      if (n === 0) return 0; // indeks segmen 0 sah (segmen pertama trip)
     }
     return (stableHash(segmentId) % 1000000) + 1;
   }
@@ -449,11 +467,25 @@ export async function POST(req: Request) {
     });
 
     try {
+      // Upsert berdasarkan segment_key (identitas ROADIQ, unique sejak
+      // migrasi 002) — BUKAN segment_no. Dua key space berbagi tabel ini:
+      // segmen ROADIQ (~20 m, key "$tripId:segment:$index") dan segmen GPS
+      // (100 m, key "gps:<n>" dari POST /api/road-segments). segment_no
+      // boleh sama antar trip, jadi onConflict segment_no di sini salah.
+      // Dedup dulu di dalam satu request: upsert Postgres gagal bila
+      // dua baris dalam satu statement berebut key yang sama.
+      const byKey = new Map<string, (typeof upsertRows)[number]>();
+      const noKey: (typeof upsertRows)[number][] = [];
+      for (const r of upsertRows) {
+        if (r.segment_key) byKey.set(r.segment_key, r);
+        else if (!noKey.some((x) => x.segment_no === r.segment_no)) noKey.push(r);
+      }
+      const deduped = [...Array.from(byKey.values()), ...noKey];
       const { error } = await admin
         .from('road_segments')
-        .upsert(upsertRows, { onConflict: 'segment_no' });
+        .upsert(deduped, { onConflict: 'segment_key' });
       if (error) throw error;
-      savedSegments = upsertRows.length;
+      savedSegments = deduped.length;
     } catch (err) {
       // TAHAN TERHADAP MIGRASI YANG BELUM DITERAPKAN:
       // kolom baru (priority_score dkk) hanya ada setelah migrasi 002.
@@ -468,6 +500,15 @@ export async function POST(req: Request) {
         (msg.includes('column') && msg.includes('does not exist'));
       if (isMissingColumn) {
         segmentsNote = 'migrasi 002 belum diterapkan';
+      } else if (
+        code === '23505' &&
+        (msg.includes('road_segments_segment_no_key') || msg.includes('segment_no'))
+      ) {
+        // Migrasi 003 belum diterapkan: unique(segment_no) global masih
+        // ada, jadi segment_no ROADIQ bentrok dengan segmen GPS / trip
+        // lain. Samples sudah tersimpan; segmen ditahan sampai 003 jalan.
+        segmentsNote =
+          'migrasi 003 belum diterapkan (segment_no masih unique global — segmen ROADIQ bentrok)';
       } else {
         return NextResponse.json(
           {

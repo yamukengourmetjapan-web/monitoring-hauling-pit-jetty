@@ -1,9 +1,11 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { formatWIB } from '../../lib/constants';
+import { formatWIB, formatID, ROADIQ_PRIORITY_ALERT, ROADIQ_PRIORITY_WATCH, ROADIQ_PRIORITY_MAX } from '../../lib/constants';
+import { fetchWithAuth } from '../../lib/supabase';
 
 interface Segment {
   segment_no: number;
+  segment_key?: string | null;
   distance_from_pit_m: number;
   avg_speed_kmh: number | null;
   stop_count?: number | null;
@@ -11,18 +13,20 @@ interface Segment {
   priority_score?: number | null;
   median_anomaly_score?: number | null;
   observation_count?: number | null;
-  confidence?: number | null;
+  // String dari ROADIQ/DB: "HIGH" / "MEDIUM" / "LOW" (bukan angka).
+  confidence?: string | null;
   computed_at?: string | null;
 }
 
-// Rekomendasi perbaikan berdasarkan skor ROADIQ dan/atau kecepatan rata-rata GPS.
+// Rekomendasi perbaikan berdasarkan skor ROADIQ (skala 0–10, ikut V0Algorithm)
+// dan/atau kecepatan rata-rata GPS.
 function rekomendasi(s: Segment): string {
   const score = s.priority_score ?? null;
   const speed = s.avg_speed_kmh ?? null;
   // Tidak ada data sama sekali: jangan menilai.
   if (score == null && speed == null) return 'Belum dinilai';
-  if ((score != null && score > 0.65) || (speed != null && speed < 15)) return 'Perbaiki dulu';
-  if ((score != null && score >= 0.35) || (speed != null && speed >= 15 && speed <= 25)) return 'Pantau';
+  if ((score != null && score >= ROADIQ_PRIORITY_ALERT) || (speed != null && speed < 15)) return 'Perbaiki dulu';
+  if ((score != null && score >= ROADIQ_PRIORITY_WATCH) || (speed != null && speed >= 15 && speed <= 25)) return 'Pantau';
   return 'Baik';
 }
 
@@ -33,7 +37,7 @@ export default function JalanPage() {
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch('/api/road-segments', { cache: 'no-store' });
+      const res = await fetchWithAuth('/api/road-segments', { cache: 'no-store' });
       const j = await res.json();
       setSegments(j.segments ?? []);
       setStatus(j.message ?? j.status ?? '');
@@ -72,6 +76,8 @@ export default function JalanPage() {
           Skor prioritas ROADIQ dihitung dari getaran/akselerometer HP di DT — <b>bukan alat ukur bersertifikat dan bukan deteksi lubang pasti</b>.
           Kecepatan rata-rata GPS hanya proxy: segmen yang lambat atau sering berhenti bisa jadi jalan rusak, bisa juga antrean atau kondisi muatan.
           Gunakan tabel ini sebagai panduan inspeksi lapangan, bukan vonis kondisi jalan.
+          <br />Skala skor: <b>0–{ROADIQ_PRIORITY_MAX}</b> (ikut V0Algorithm ROADIQ; contoh nyata 3,64 dan 8,75) — “Perbaiki dulu” bila skor ≥ {formatID(ROADIQ_PRIORITY_ALERT, 1)},
+          “Pantau” bila {formatID(ROADIQ_PRIORITY_WATCH, 1)}–&lt;{formatID(ROADIQ_PRIORITY_ALERT, 1)}, “Baik” bila di bawah itu.
         </p>
         <p className="muted" style={{ marginBottom: 0 }}>
           {lastComputed ? `Terakhir dihitung: ${formatWIB(lastComputed)} WIB.` : 'Belum ada perhitungan segmen.'}
@@ -91,16 +97,17 @@ export default function JalanPage() {
         ) : (
           <div style={{ overflowX: 'auto' }}>
           <table>
-            <thead><tr><th>Segmen</th><th>Skor prioritas</th><th>Observasi</th><th>Kecepatan rata-rata</th><th>Berhenti</th><th>Rekomendasi</th></tr></thead>
+            <thead><tr><th>Segmen</th><th>Skor prioritas (0–10)</th><th>Keyakinan</th><th>Observasi</th><th>Kecepatan rata-rata</th><th>Berhenti</th><th>Rekomendasi</th></tr></thead>
             <tbody>
               {sorted.map((s) => {
                 const start = Number(s.distance_from_pit_m) || 0;
                 const obs = s.observation_count ?? s.sample_count ?? null;
                 const rec = rekomendasi(s);
                 return (
-                  <tr key={s.segment_no}>
+                  <tr key={s.segment_key ?? `gps:${s.segment_no}`}>
                     <td><b>Segmen {s.segment_no}</b> · {start.toLocaleString('id-ID')}–{(start + 100).toLocaleString('id-ID')} m</td>
-                    <td>{s.priority_score != null ? Number(s.priority_score).toFixed(2) : '—'}</td>
+                    <td>{s.priority_score != null ? formatID(Number(s.priority_score), 2) : '—'}</td>
+                    <td>{s.confidence ? String(s.confidence).toUpperCase() : '—'}</td>
                     <td>{obs != null ? obs : '—'}</td>
                     <td>{s.avg_speed_kmh != null ? `${s.avg_speed_kmh} km/jam` : '—'}</td>
                     <td>{s.stop_count != null ? `${s.stop_count}x` : '—'}</td>
@@ -112,7 +119,7 @@ export default function JalanPage() {
           </table>
           </div>
         )}
-        <p className="muted">Rekomendasi: “Perbaiki dulu” bila skor prioritas &gt; 0,65 atau kecepatan rata-rata &lt; 15 km/jam; “Pantau” bila skor 0,35–0,65 atau kecepatan 15–25 km/jam; “Baik” bila di bawah itu; “Belum dinilai” bila tidak ada data.</p>
+        <p className="muted">Rekomendasi: “Perbaiki dulu” bila skor prioritas ≥ {formatID(ROADIQ_PRIORITY_ALERT, 1)} atau kecepatan rata-rata &lt; 15 km/jam; “Pantau” bila skor {formatID(ROADIQ_PRIORITY_WATCH, 1)}–&lt;{formatID(ROADIQ_PRIORITY_ALERT, 1)} atau kecepatan 15–25 km/jam; “Baik” bila di bawah itu; “Belum dinilai” bila tidak ada data.</p>
       </div>
     </div>
   );

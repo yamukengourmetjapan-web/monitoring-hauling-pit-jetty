@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../../lib/auth';
 import { validateWeighbridgeForm, nettoTon, parseDecimalID } from '../../lib/validation';
 import { loadTrips, saveWeighbridge, type TripView } from '../../lib/store';
+import { formatID } from '../../lib/constants';
 
 function nowLocalInput(): string {
   const d = new Date(Date.now() + 7 * 3600 * 1000); // WIB
@@ -38,7 +39,7 @@ export default function TimbanganPage() {
     const res = await saveWeighbridge({ ...payload, driver: form.driver_name });
     setBusy(false);
     if (!res.ok) { setErrors([res.error ?? 'Gagal menyimpan.']); return; }
-    setOk(`Timbangan tersimpan. NETTO ${res.netto_ton!.toFixed(2)} ton — ritase ${form.surat_jalan} CLOSE.${res.overweight ? ' PERINGATAN: OVERWEIGHT — reminder otomatis dibuat untuk driver & pengawas vendor.' : ''}`);
+    setOk(`Timbangan tersimpan. NETTO ${formatID(res.netto_ton!, 2)} ton — ritase ${form.surat_jalan} CLOSE.${res.overweight ? ' PERINGATAN: OVERWEIGHT — reminder otomatis dibuat untuk driver & pengawas vendor.' : ''}`);
     setTrips(await loadTrips());
     setForm({ surat_jalan: '', no_surat_timbangan: '', bruto_ton: '', tara_ton: '', tempat_timbang: 'WB1', driver_name: '', weighed_by_name: '', weighed_at: nowLocalInput() });
   }

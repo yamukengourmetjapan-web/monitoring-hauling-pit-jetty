@@ -5,10 +5,12 @@ import { SEAM_QUALITY_MAP, EXCAVATORS, VENDORS, QUALITY_CLASSES } from '../../li
 import { DEMO_DT, DEMO_DRIVERS } from '../../lib/seed';
 import { getSupabase } from '../../lib/supabase';
 
+interface DtRow { code: string; vendor: string; capacity_ton: number; imei?: string | null; }
+
 export default function MasterPage() {
   const { role } = useAuth();
   const isAdmin = role === 'admin_pengawas';
-  const [dts, setDts] = useState(DEMO_DT);
+  const [dts, setDts] = useState<DtRow[]>(DEMO_DT);
   const [drivers, setDrivers] = useState<string[]>(DEMO_DRIVERS);
   const [dtForm, setDtForm] = useState({ code: '', vendor: 'PT.BPH', capacity_ton: '32', imei: '' });
   const [drvForm, setDrvForm] = useState({ name: '', vendor: 'PT.BPH' });
@@ -23,8 +25,8 @@ export default function MasterPage() {
     } catch { /* abaikan */ }
     const sb = getSupabase();
     if (sb) {
-      void sb.from('master_dt').select('code,capacity_ton,master_vendors(name)').then(({ data }) => {
-        if (data?.length) setDts(data.map((d: any) => ({ code: d.code, vendor: d.master_vendors?.name ?? '-', capacity_ton: Number(d.capacity_ton) })));
+      void sb.from('master_dt').select('code,capacity_ton,imei,master_vendors(name)').then(({ data }) => {
+        if (data?.length) setDts(data.map((d: any) => ({ code: d.code, vendor: d.master_vendors?.name ?? '-', capacity_ton: Number(d.capacity_ton), imei: d.imei ?? null })));
       });
       void sb.from('master_drivers').select('name').then(({ data }) => {
         if (data?.length) setDrivers(data.map((d: any) => d.name));
@@ -48,10 +50,10 @@ export default function MasterPage() {
     } else {
       try {
         const cur = JSON.parse(localStorage.getItem('mh_demo_master_dt') || '[]');
-        localStorage.setItem('mh_demo_master_dt', JSON.stringify([...cur, { code, vendor: dtForm.vendor, capacity_ton: cap }]));
+        localStorage.setItem('mh_demo_master_dt', JSON.stringify([...cur, { code, vendor: dtForm.vendor, capacity_ton: cap, imei: dtForm.imei.trim() || null }]));
       } catch { setMsg('Gagal menyimpan (localStorage).'); return; }
     }
-    setDts([...dts, { code, vendor: dtForm.vendor, capacity_ton: cap }]);
+    setDts([...dts, { code, vendor: dtForm.vendor, capacity_ton: cap, imei: dtForm.imei.trim() || null }]);
     setMsg(`DT ${code} ditambahkan (kapasitas ${cap} ton${dtForm.imei ? `, IMEI ${dtForm.imei.trim()}` : ', IMEI belum diisi — DT belum terlacak di Peta Live'}).`);
     setDtForm({ code: '', vendor: 'PT.BPH', capacity_ton: '32', imei: '' });
   }
@@ -87,8 +89,8 @@ export default function MasterPage() {
       <div className="grid two">
         <div className="card">
           <h2>Dump Truck (DT)</h2>
-          <table><thead><tr><th>DT</th><th>Vendor</th><th>Kapasitas</th></tr></thead>
-          <tbody>{dts.map((d) => <tr key={d.code}><td>{d.code}</td><td>{d.vendor}</td><td>{d.capacity_ton} ton</td></tr>)}</tbody></table>
+          <table><thead><tr><th>DT</th><th>Vendor</th><th>Kapasitas</th><th>IMEI</th></tr></thead>
+          <tbody>{dts.map((d) => <tr key={d.code}><td>{d.code}</td><td>{d.vendor}</td><td>{d.capacity_ton} ton</td><td>{d.imei ?? '—'}</td></tr>)}</tbody></table>
           <form onSubmit={addDt}>
             <h3>Tambah DT</h3>
             <label>Kode DT *</label>

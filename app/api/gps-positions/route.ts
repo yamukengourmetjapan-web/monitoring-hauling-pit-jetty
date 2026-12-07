@@ -1,24 +1,38 @@
 import { NextResponse } from 'next/server';
-import { getSupabaseAdmin, isSupabaseConfigured } from '../../../lib/supabase';
+import { getSupabaseAdmin, getRequestUser, isSupabaseConfigured } from '../../../lib/supabase';
+import { todayWIBISO } from '../../../lib/constants';
 
 // Posisi terakhir tiap DT + jejak rute hari ini.
 // GET /api/gps-positions            -> posisi terakhir per IMEI/DT
 // GET /api/gps-positions?imei=X&date=YYYY-MM-DD -> jejak rute DT itu pada tanggal tersebut
+// Auth (B1): bila Supabase terkonfigurasi, WAJIB header
+// `Authorization: Bearer <access_token>` dari sesi login Supabase
+// (client melampirkannya via fetchWithAuth di lib/supabase.ts) —
+// tanpa/invalid token -> 401. Posisi GPS adalah data operasional internal,
+// sebelumnya terbuka untuk siapa pun tanpa login. Mode demo (Supabase
+// belum dikonfigurasi) tetap tanpa auth karena tidak ada data nyata.
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const imei = url.searchParams.get('imei');
-  const date = url.searchParams.get('date') ?? new Date().toISOString().slice(0, 10);
+  const date = url.searchParams.get('date') ?? todayWIBISO();
   const admin = getSupabaseAdmin();
 
   if (!isSupabaseConfigured || !admin) {
     return NextResponse.json({ configured: false, status: 'not_configured', message: 'GPS belum terhubung: Supabase / GPS_API_KEY belum dikonfigurasi. Tidak ada posisi yang ditampilkan (tidak mengarang).', positions: [], route: [] });
   }
 
+  const user = await getRequestUser(req);
+  if (!user) {
+    return NextResponse.json({ configured: true, status: 'unauthorized', message: 'Butuh login: lampirkan token sesi Supabase (Authorization: Bearer <access_token>). Login ulang di dashboard bila sesi kedaluwarsa.', positions: [], route: [] }, { status: 401 });
+  }
+
   if (imei) {
+    // Jendela harian dalam WIB (+07:00), bukan UTC — tanggal "hari ini"
+    // 00:00–06:59 WIB sebelumnya jatuh ke hari UTC sebelumnya.
     const { data, error } = await admin.from('gps_positions').select('*')
-      .eq('imei', imei).gte('recorded_at', `${date}T00:00:00Z`).lt('recorded_at', `${date}T23:59:59Z`)
+      .eq('imei', imei).gte('recorded_at', `${date}T00:00:00+07:00`).lt('recorded_at', `${date}T23:59:59+07:00`)
       .order('recorded_at', { ascending: true }).limit(2000);
     if (error) return NextResponse.json({ configured: true, status: 'error', message: error.message, positions: [], route: [] }, { status: 500 });
     return NextResponse.json({ configured: true, status: 'ok', positions: [], route: data ?? [] });

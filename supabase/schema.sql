@@ -150,6 +150,7 @@ create table if not exists public.reminders (
   id uuid primary key default gen_random_uuid(),
   type text not null check (type in ('OVERWEIGHT','OVERSPEED')),
   trip_id uuid references public.trips(id),
+  overspeed_event_id uuid references public.overspeed_events(id) on delete set null,
   dt_code text not null,
   driver_name text,
   vendor_name text,
@@ -158,6 +159,11 @@ create table if not exists public.reminders (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- Bila tabel sudah dibuat sebelum kolom penaut ada (deploy lama):
+-- tautan ke event overspeed milik reminder ini (diisi gps-poll, migrasi 003).
+alter table public.reminders add column if not exists overspeed_event_id uuid references public.overspeed_events(id) on delete set null;
+create index if not exists idx_reminders_overspeed_event
+  on public.reminders (overspeed_event_id) where overspeed_event_id is not null;
 
 -- ---------- GPS gpsserver.id ----------
 create table if not exists public.gps_positions (
@@ -180,14 +186,34 @@ create index if not exists idx_gps_recorded on public.gps_positions (recorded_at
 -- jumlah berhenti, dan hotspot lambat (proxy prioritas perbaikan jalan).
 create table if not exists public.road_segments (
   id uuid primary key default gen_random_uuid(),
-  segment_no integer not null,           -- segmen ke-n dari Pit (tiap 100 m)
+  segment_no integer not null,           -- segmen ke-n dari Pit (tiap 100 m) untuk GPS;
+                                        -- untuk ROADIQ = indeks segmen dalam trip (boleh sama
+                                        -- antar trip; identitasnya segment_key, lihat bawah).
   distance_from_pit_m integer not null,
   avg_speed_kmh numeric(5,1),
   stop_count integer not null default 0,
   sample_count integer not null default 0,
-  computed_at timestamptz not null default now(),
-  unique (segment_no)
+  computed_at timestamptz not null default now()
 );
+-- TIDAK ADA unique(segment_no) global: segmen ROADIQ dan GPS berbagi tabel
+-- dengan key space berbeda (ROADIQ "$tripId:segment:$index", GPS "gps:<n>").
+-- Uniknya: segment_key (partial unique index, lihat blok migrasi 003 di
+-- bawah) + segment_no hanya unik untuk baris GPS (segment_key IS NULL).
+alter table public.road_segments add column if not exists segment_key text;
+update public.road_segments set segment_key = 'gps:' || segment_no where segment_key is null;
+do $$ begin
+  if exists (
+    select 1 from pg_constraint
+    where conname = 'road_segments_segment_no_key'
+      and conrelid = 'public.road_segments'::regclass
+  ) then
+    alter table public.road_segments drop constraint road_segments_segment_no_key;
+  end if;
+end $$;
+create unique index if not exists idx_road_segments_segment_no_gps
+  on public.road_segments (segment_no) where segment_key is null;
+create unique index if not exists idx_road_segments_segment_key
+  on public.road_segments (segment_key) where segment_key is not null;
 
 create table if not exists public.poll_log (
   id uuid primary key default gen_random_uuid(),
@@ -276,8 +302,17 @@ create table if not exists public.violation_letters (
 );
 create index if not exists idx_violation_letters_reminder on public.violation_letters (reminder_id);
 
+-- SECURITY DEFINER (migrasi 003): trigger ini berjalan saat checker_timbangan
+-- insert ke weighbridge (role authenticated). Sebagai SECURITY INVOKER
+-- (default), INSERT reminder di dalam trigger ditolak RLS (tidak ada policy
+-- INSERT reminders untuk checker). Sebagai DEFINER, trigger berjalan dengan
+-- hak pemilik fungsi dan melewati RLS. SET search_path mencegah pembajakan skema.
 create or replace function public.on_weighbridge_insert()
-returns trigger language plpgsql as $$
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
 declare
   v_trip public.trips%rowtype;
   v_dt public.master_dt%rowtype;
@@ -360,6 +395,9 @@ do $$ declare tbl text; begin
   -- reminders: baca semua; update status boleh semua peran operasional (tandai dibaca/ditindaklanjuti)
   create policy "reminders read" on public.reminders for select using (auth.uid() is not null);
   create policy "reminders update" on public.reminders for update using (auth.uid() is not null);
+  -- reminders insert: peran timbangan/admin (trigger SECURITY DEFINER di
+  -- atas sudah melewati RLS; policy ini untuk jalur insert langsung).
+  create policy "reminders insert timbangan" on public.reminders for insert with check (public.my_role() in ('checker_timbangan','admin_pengawas'));
 
   -- overspeed / gps / segments / poll_log: baca semua login; tulis via service_role (API route)
   create policy "overspeed read" on public.overspeed_events for select using (auth.uid() is not null);
@@ -386,8 +424,13 @@ exception when duplicate_object then null; end $$;
 -- GRANT ini wajib ada di schema supaya deploy baru tidak mengulang bug yang sama.
 grant usage on schema public to anon, authenticated, service_role;
 grant select, insert, update, delete on all tables in schema public to service_role;
-grant select on all tables in schema public to authenticated;
+-- authenticated BUTUH tulis juga (bukan hanya select): dashboard menulis
+-- langsung via REST (trips, weighbridge, reminders, daily_targets,
+-- settings — lihat lib/store.ts). RLS policy tetap yang membatasi siapa
+-- boleh apa; GRANT hanya membuka pintu level Postgres. Tanpa ini: 403
+-- "permission denied for table ..." meski policy benar (migrasi 003).
+grant select, insert, update, delete on all tables in schema public to authenticated;
 grant select on all tables in schema public to anon;
 alter default privileges in schema public grant select, insert, update, delete on tables to service_role;
-alter default privileges in schema public grant select on tables to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
 alter default privileges in schema public grant select on tables to anon;

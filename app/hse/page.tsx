@@ -2,12 +2,41 @@
 import { useCallback, useEffect, useState } from 'react';
 import { loadReminders, loadOverspeed, markReminder, type ReminderView } from '../../lib/store';
 import { SPEED_LIMITS } from '../../lib/constants';
+import { fetchWithAuth } from '../../lib/supabase';
 
 export default function HsePage() {
   const [reminders, setReminders] = useState<ReminderView[]>([]);
   const [overspeed, setOverspeed] = useState<any[]>([]);
   const [segments, setSegments] = useState<any[]>([]);
   const [segMsg, setSegMsg] = useState('');
+  const [pdfMsg, setPdfMsg] = useState('');
+  const [pdfBusyId, setPdfBusyId] = useState('');
+
+  // Unduh PDF surat peringatan: route PDF butuh sesi login (B1) dan <a href>
+  // biasa tidak bisa melampirkan header Authorization — jadi fetch dengan
+  // token sesi (fetchWithAuth) lalu unduh sebagai blob.
+  async function downloadPdf(r: ReminderView) {
+    setPdfMsg(''); setPdfBusyId(r.id);
+    try {
+      const res = await fetchWithAuth(`/api/reminders/${r.id}/pdf`, { cache: 'no-store' });
+      if (!res.ok) {
+        const j = await res.json().catch(() => null);
+        setPdfMsg(`Gagal mengunduh PDF: ${j?.error ?? res.statusText} (login ulang bila sesi kedaluwarsa).`);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Surat-Peringatan-${r.type}-${r.dt_code}.pdf`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch {
+      setPdfMsg('Gagal mengunduh PDF: koneksi gagal.');
+    } finally {
+      setPdfBusyId('');
+    }
+  }
 
   const refresh = useCallback(async () => {
     const [r, o] = await Promise.all([loadReminders(), loadOverspeed()]);
@@ -15,13 +44,14 @@ export default function HsePage() {
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
 
+  // Hitung segmen = POST (GET /api/road-segments kini read-only, B1).
   async function loadSegments() {
     setSegMsg('Menghitung segmen dari data GPS…');
     try {
-      const res = await fetch('/api/road-segments', { cache: 'no-store' });
+      const res = await fetchWithAuth('/api/road-segments', { method: 'POST', cache: 'no-store' });
       const j = await res.json();
       setSegments(j.segments ?? []);
-      setSegMsg(j.message ?? (j.segments?.length ? `${j.segments.length} segmen dihitung.` : 'Belum ada data GPS.'));
+      setSegMsg(j.segments_note ?? j.message ?? (j.segments?.length ? `${j.segments.length} segmen dihitung.` : 'Belum ada data GPS.'));
     } catch { setSegMsg('Gagal memuat segmen jalan.'); }
   }
 
@@ -41,12 +71,13 @@ export default function HsePage() {
         <h2>Reminder untuk driver DT &amp; pengawas hauling vendor ({baru.length} BARU)</h2>
         <p className="muted">Setiap reminder bisa diunduh sebagai <b>PDF “Surat Peringatan / Reminder Pelanggaran”</b> yang ditujukan kepada <b>driver</b> (tembusan: pengawas hauling vendor) — bukan kepada HSE. PDF berisi detail lokasi &amp; pelanggaran, riwayat driver, dan kolom tanda tangan driver + pengawas.</p>
         {reminders.length === 0 && <p className="muted">Belum ada reminder.</p>}
+        {pdfMsg && <div className="alert warn">{pdfMsg}</div>}
         {reminders.map((r) => (
           <div key={r.id} className="card" style={{ marginBottom: 10 }}>
             <span className={`badge ${r.status === 'BARU' ? 'baru' : r.status === 'DIBACA' ? 'dibaca' : 'tindak'}`}>{r.type} · {r.status}</span>
             <p style={{ margin: '8px 0' }}>{r.message}</p>
             <p className="muted">{r.dt_code} · {r.driver} · {r.vendor} · {new Date(r.created_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB</p>
-            <a className="btn small" href={`/api/reminders/${r.id}/pdf`} target="_blank" rel="noreferrer">Unduh PDF Surat Peringatan</a>{' '}
+            <button className="btn small" onClick={() => void downloadPdf(r)} disabled={pdfBusyId === r.id}>{pdfBusyId === r.id ? 'Mengunduh…' : 'Unduh PDF Surat Peringatan'}</button>{' '}
             <button className="btn small secondary" onClick={() => void mark(r.id, 'DIBACA')}>Tandai dibaca</button>{' '}
             <button className="btn small" onClick={() => void mark(r.id, 'DITINDAKLANJUTI')}>Tandai ditindaklanjuti</button>
           </div>
@@ -70,7 +101,7 @@ export default function HsePage() {
         {segments.length > 0 && (
           <table><thead><tr><th>Segmen</th><th>Jarak dari Pit</th><th>Kecepatan rata-rata</th><th>Berhenti</th><th>Sampel</th></tr></thead>
           <tbody>{segments.map((s: any) => (
-            <tr key={s.segment_no}><td>Segmen {s.segment_no}</td><td>{s.distance_from_pit_m}–{s.distance_from_pit_m + 100} m</td><td>{s.avg_speed_kmh} km/jam</td><td>{s.stop_count}</td><td>{s.sample_count}</td></tr>
+            <tr key={s.segment_key ?? `gps:${s.segment_no}`}><td>Segmen {s.segment_no}</td><td>{s.distance_from_pit_m}–{s.distance_from_pit_m + 100} m</td><td>{s.avg_speed_kmh} km/jam</td><td>{s.stop_count}</td><td>{s.sample_count}</td></tr>
           ))}</tbody></table>
         )}
       </div>

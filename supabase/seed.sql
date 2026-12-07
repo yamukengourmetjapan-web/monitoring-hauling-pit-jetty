@@ -186,9 +186,13 @@ select 'OVERWEIGHT', t.id, 'DT023', 'BELUM DIKONFIRMASI', 'PT.BPH',
 from public.trips t where t.surat_jalan = '260900001'
 and not exists (select 1 from public.reminders r where r.trip_id = t.id and r.type = 'OVERWEIGHT');
 
+-- Idempoten: guard WHERE NOT EXISTS (tabel ini tidak punya unique key untuk
+-- ON CONFLICT — id-nya gen_random_uuid — jadi jalankan ulang tidak menggandakan).
 insert into public.overspeed_events (dt_code, driver_name, vendor_name, zone, speed_kmh, limit_kmh, duration_s, location)
-values ('DT026','BELUM DIKONFIRMASI','PT.BPH','Haul bermuatan',47,40,14,'Segmen 12 (koridor Pit-Jetty)');
+select 'DT026','BELUM DIKONFIRMASI','PT.BPH','Haul bermuatan',47,40,14,'Segmen 12 (koridor Pit-Jetty)'
+where not exists (select 1 from public.overspeed_events where dt_code = 'DT026' and zone = 'Haul bermuatan' and speed_kmh = 47 and duration_s = 14 and location = 'Segmen 12 (koridor Pit-Jetty)');
 
 insert into public.reminders (type, dt_code, driver_name, vendor_name, message, status)
-values ('OVERSPEED', 'DT026','BELUM DIKONFIRMASI','PT.BPH',
-  'REMINDER OVERSPEED — DT026 (PT.BPH), driver belum dikonfirmasi: 47 km/jam di zona Haul bermuatan (batas 40 km/jam) selama 14 detik, Segmen 12 koridor Pit-Jetty, 26 Agt 2026 06:20 WIB. Mohon patuhi batas kecepatan.', 'BARU');
+select 'OVERSPEED', 'DT026','BELUM DIKONFIRMASI','PT.BPH',
+  'REMINDER OVERSPEED — DT026 (PT.BPH), driver belum dikonfirmasi: 47 km/jam di zona Haul bermuatan (batas 40 km/jam) selama 14 detik, Segmen 12 koridor Pit-Jetty, 26 Agt 2026 06:20 WIB. Mohon patuhi batas kecepatan.', 'BARU'
+where not exists (select 1 from public.reminders where type = 'OVERSPEED' and dt_code = 'DT026' and message = 'REMINDER OVERSPEED — DT026 (PT.BPH), driver belum dikonfirmasi: 47 km/jam di zona Haul bermuatan (batas 40 km/jam) selama 14 detik, Segmen 12 koridor Pit-Jetty, 26 Agt 2026 06:20 WIB. Mohon patuhi batas kecepatan.');

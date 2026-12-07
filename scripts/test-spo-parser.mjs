@@ -1,7 +1,8 @@
 // Uji parser SPO (lib/spo.ts) terhadap file SPO ASLI.
 // Cara pakai:
 //   node scripts/test-spo-parser.mjs [path-ke-file-spo.xlsx]
-// Default: file asli SPO_DESEMBER_2026_to_CSMU.xlsx di ~/workspace/user/files/
+// Default: file asli SPO_DESEMBER_2026_to_CSMU.xlsx di ../user/files/
+// (path relatif terhadap repo — jangan pakai path absolut /home/...).
 // (bila file tidak ada, uji memakai template contoh-standar-parameter-operation.xlsx).
 // Keluar dengan kode 1 bila ada asersi yang gagal.
 import { execSync } from 'node:child_process';
@@ -16,7 +17,7 @@ const require = createRequire(import.meta.url);
 const XLSX = require(path.join(repo, 'node_modules', 'xlsx'));
 
 const target = process.argv[2]
-  || '/home/hatch/workspace/user/files/SPO_DESEMBER_2026_to_CSMU.xlsx';
+  || path.join(repo, '..', 'user', 'files', 'SPO_DESEMBER_2026_to_CSMU.xlsx');
 const file = fs.existsSync(target) ? target : path.join(repo, 'contoh-standar-parameter-operation.xlsx');
 console.log('File uji:', file);
 

@@ -77,21 +77,48 @@ Jangan pernah menulis nilai key di repo, dokumen, atau laporan.
 | Field | Wajib | Keterangan |
 | --- | --- | --- |
 | `priority_score` | Ya | Angka |
-| `segment_id` | Tidak | String asli ROADIQ, contoh `"seg-12"`. Disimpan sebagai `segment_key` (setelah migrasi 002). |
+| `segment_id` | Tidak | String asli ROADIQ, contoh `"723fce58-6b80-4602-a500-3081596b0c53:segment:18"` (format `"$tripId:segment:$segmentIndex"`, tripId UUID). Disimpan sebagai `segment_key` (setelah migrasi 002). |
 | `polyline` | Tidak | Array titik `[lat, lng]`. Disimpan sebagai GeoJSON `LineString` di kolom `geometry` — urutan koordinat GeoJSON adalah `[lng, lat]`. |
 | `median_anomaly_score` | Tidak | Angka |
 | `observation_count` | Tidak | Angka (dibulatkan); juga dipakai sebagai `sample_count` |
 | `confidence` | Tidak | String, contoh `"high"` |
 
-### Pemetaan `segment_no`
+### Pemetaan `segment_no` dan dua key space
 
-Tabel `road_segments` memakai `segment_no` integer yang unique.
-Penurunannya (lihat komentar di `app/api/roadiq-ingest/route.ts`):
+Tabel `road_segments` dipakai bersama oleh dua sumber dengan key space
+berbeda:
 
-1. Angka di dalam `segment_id`, contoh `"seg-12"` → `12`.
-2. Kalau `segment_id` ada tapi tidak mengandung angka → hash stabil
+| Sumber | `segment_key` (identitas, unique) | `segment_no` |
+| --- | --- | --- |
+| ROADIQ (~20 m) | `"$tripId:segment:$segmentIndex"`, contoh `"723fce58-…:segment:18"` | indeks segmen dalam trip (`18`) |
+| GPS (100 m, POST `/api/road-segments`) | `"gps:<n>"`, contoh `"gps:18"` | `n` (segmen ke-n dari Pit) |
+
+Upsert ROADIQ memakai `onConflict: 'segment_key'` — BUKAN `segment_no`.
+`segment_no` boleh sama antar trip (dua trip sama-sama punya segmen 18)
+karena sejak migrasi 003 `unique(segment_no)` global dicabut dan diganti
+partial unique index yang hanya berlaku untuk baris GPS
+(`segment_no WHERE segment_key IS NULL`) + unique index `segment_key`.
+
+Penurunan `segment_no` dari `segment_id` (lihat komentar di
+`app/api/roadiq-ingest/route.ts`):
+
+1. Angka SETELAH `"segment:"` — `"723fce58-6b80-4602-a500-3081596b0c53:segment:18"` → `18`.
+   (Dulu dipakai angka PERTAMA string itu — `723` dari UUID — sehingga
+   semua segmen satu trip jadi `segment_no` sama dan bentrok di
+   `unique(segment_no)` → HTTP 500. Jangan ulangi.)
+2. Bila tidak ada awalan `"segment:"`, kelompok angka TERAKHIR, contoh `"seg-12"` → `12`.
+3. Kalau `segment_id` ada tapi tidak mengandung angka → hash stabil
    (FNV-1a) dari `segment_id`, modulo 1.000.000 + 1.
-3. Kalau `segment_id` tidak ada → urutan segmen di request (mulai 1).
+4. Kalau `segment_id` tidak ada → urutan segmen di request (mulai 1).
+
+Nilai dijaga dalam int32 Postgres (≤ 2.147.483.647); bila melebihi,
+dipotong modulo 1.000.000.000 + 1. Indeks segmen `0` sah (segmen pertama
+trip) dan dipertahankan sebagai `0`.
+
+**Sebelum migrasi 003 diterapkan**, upsert segmen yang bentrok
+`segment_no` (kode Postgres 23505) TIDAK membuat request 500: samples
+tetap tersimpan, respons 200 dengan
+`segments_note: "migrasi 003 belum diterapkan (segment_no masih unique global — segmen ROADIQ bentrok)"`.
 
 ### `distance_from_pit_m`
 
@@ -172,6 +199,17 @@ Sebelum segments bisa tersimpan, jalankan
 `supabase/migrations/002_roadiq_segments.sql` **manual via SQL Editor
 Supabase** (Dashboard Supabase → SQL Editor → paste → Run). File itu
 idempotent (`ADD COLUMN IF NOT EXISTS` + `CREATE INDEX IF NOT EXISTS`).
+
+## Migrasi 003 — WAJIB diterapkan manual (setelah 002)
+
+Jalankan `supabase/migrations/003_fix_grants_rls.sql` manual via SQL
+Editor Supabase. Isinya: GRANT tulis ke role `authenticated`, trigger
+timbangan `SECURITY DEFINER`, policy INSERT `reminders`, kolom penaut
+`reminders.overspeed_event_id`, dan pemisahan key space `road_segments`
+(cabut `unique(segment_no)` global → partial unique index GPS +
+unique `segment_key`; backfill baris GPS lama menjadi
+`segment_key = 'gps:<segment_no>'`). Sampai 003 diterapkan, endpoint
+tetap jalan dengan degradasi (lihat `segments_note` di atas).
 
 Kolom yang ditambahkan ke `road_segments`: `priority_score`,
 `median_anomaly_score`, `observation_count`, `confidence`, `geometry`

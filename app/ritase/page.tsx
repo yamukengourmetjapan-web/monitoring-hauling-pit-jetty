@@ -1,16 +1,19 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../lib/auth';
-import { SEAMS, validQualitiesForSeam, EXCAVATORS, SHIFTS } from '../../lib/constants';
-import { DEMO_DT, DEMO_DRIVERS } from '../../lib/seed';
+import { SEAMS, validQualitiesForSeam, EXCAVATORS, SHIFTS, todayWIBISO } from '../../lib/constants';
+import { DEMO_DRIVERS } from '../../lib/seed';
 import { validateTripForm, normalizeSuratJalan, duplicateSuratJalanMessage } from '../../lib/validation';
-import { loadTrips, saveTrip, checkSuratJalanDuplicate, type TripView } from '../../lib/store';
+import { loadTrips, saveTrip, checkSuratJalanDuplicate, loadMasterDt, demoMode, type TripView, type MasterDt } from '../../lib/store';
 
 export default function RitasePage() {
   const { role } = useAuth();
   const canInput = role === 'checker_pit' || role === 'admin_pengawas';
   const [trips, setTrips] = useState<TripView[]>([]);
-  const [form, setForm] = useState({ surat_jalan: '', tanggal: new Date().toISOString().slice(0, 10), shift: 'Shift 1', dt_code: '', driver_name: '', seam: '', quality: '', excavator_code: 'CEK-67', jam_masuk: '05:00', jam_keluar: '06:30', dumping: 'RL39 ROM B' });
+  // Daftar DT dari Supabase (master_dt) — DT baru yang ditambah Admin Pengawas
+  // langsung bisa dipilih. Mode demo (Supabase belum terkonfigurasi): daftar contoh.
+  const [dts, setDts] = useState<MasterDt[]>([]);
+  const [form, setForm] = useState({ surat_jalan: '', tanggal: todayWIBISO(), shift: 'Shift 1', dt_code: '', driver_name: '', seam: '', quality: '', excavator_code: 'CEK-67', jam_masuk: '05:00', jam_keluar: '06:30', dumping: 'RL39 ROM B' });
   const [errors, setErrors] = useState<string[]>([]);
   const [dupWarning, setDupWarning] = useState('');
   const [checkingDup, setCheckingDup] = useState(false);
@@ -28,19 +31,19 @@ export default function RitasePage() {
     if (hit) setDupWarning(duplicateSuratJalanMessage(norm, hit.dt_code, hit.tanggal));
   }
 
-  useEffect(() => { void loadTrips().then(setTrips); }, []);
+  useEffect(() => { void loadTrips().then(setTrips); void loadMasterDt().then(setDts); }, []);
   const qualities = useMemo(() => (form.seam ? validQualitiesForSeam(form.seam) : []), [form.seam]);
-  const vendorForDt = DEMO_DT.find((d) => d.code === form.dt_code)?.vendor ?? '—';
+  const vendorForDt = dts.find((d) => d.code === form.dt_code)?.vendor ?? '—';
 
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setErrors([]); setOk('');
     // Tolak submit bila duplikat (cek ulang di sini + di server/store + unique constraint DB).
     const dup = await checkSuratJalanDuplicate(form.surat_jalan);
     if (dup) { setErrors([duplicateSuratJalanMessage(form.surat_jalan, dup.dt_code, dup.tanggal)]); return; }
-    const errs = validateTripForm({ ...form, jam_masuk_tambang: form.jam_masuk, jam_keluar_tambang: form.jam_keluar }, DEMO_DT.map((d) => d.code), DEMO_DRIVERS);
+    const errs = validateTripForm({ ...form, jam_masuk_tambang: form.jam_masuk, jam_keluar_tambang: form.jam_keluar }, dts.map((d) => d.code), DEMO_DRIVERS);
     if (errs.length) { setErrors(errs); return; }
     setBusy(true);
-    const dt = DEMO_DT.find((d) => d.code === form.dt_code)!;
+    const dt = dts.find((d) => d.code === form.dt_code)!;
     const res = await saveTrip({ surat_jalan: form.surat_jalan, tanggal: form.tanggal, shift: form.shift, dt_code: form.dt_code, driver: form.driver_name, seam: form.seam, quality: form.quality, excavator: form.excavator_code, jam_masuk: form.jam_masuk, jam_keluar: form.jam_keluar, dumping: form.dumping, vendor: dt.vendor, dt_capacity_ton: dt.capacity_ton });
     setBusy(false);
     if (!res.ok) { setErrors([res.error ?? 'Gagal menyimpan.']); return; }
@@ -71,8 +74,9 @@ export default function RitasePage() {
           <label>Nomor DT * (vendor otomatis)</label>
           <select value={form.dt_code} onChange={(e) => setForm({ ...form, dt_code: e.target.value })} disabled={!canInput}>
             <option value="">— Pilih DT —</option>
-            {DEMO_DT.map((d) => <option key={d.code} value={d.code}>{d.code} — {d.vendor} (kapasitas {d.capacity_ton} ton)</option>)}
+            {dts.map((d) => <option key={d.code} value={d.code}>{d.code} — {d.vendor} (kapasitas {d.capacity_ton} ton)</option>)}
           </select>
+          {demoMode() && <p className="muted">Mode demo: daftar DT contoh — hubungkan Supabase untuk DT master yang sebenarnya.</p>}
           {form.dt_code && <p className="muted">Vendor: <b>{vendorForDt}</b></p>}
           <label>Nama driver * (sesuai Surat Jalan/docket)</label>
           <input value={form.driver_name} onChange={(e) => setForm({ ...form, driver_name: e.target.value })} placeholder="Isi sesuai Surat Jalan/docket" disabled={!canInput} />

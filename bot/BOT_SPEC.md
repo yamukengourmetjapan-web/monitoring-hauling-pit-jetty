@@ -106,7 +106,7 @@ mengarang nama baru. Bila skema berubah, ubah `bot.py` fungsi `load_all()`.
 
 | Kapan | Apa | Keterangan |
 |---|---|---|
-| Tiap 1 menit | Putaran aturan §2 | Dipicu cron / `--loop 60` / Task Scheduler |
+| Tiap 1 menit | Putaran aturan §2 | Dipicu cron / systemd timer (oneshot) / Task Scheduler |
 | Tiap jam, menit 00 | Ringkasan per jam | Hanya jam kerja (≥06:00) |
 | Akhir shift (default 18:00) | Ringkasan shift | |
 | Harian 19:00 WIB | Ringkasan harian | Sekali per tanggal |
@@ -218,7 +218,7 @@ bot/
 │   ├── run-bot.bat        # Windows: jalankan bot sekali
 │   ├── windows-task-scheduler.md
 │   ├── crontab.txt        # Linux/VPS: cron tiap menit
-│   ├── bot.service        # systemd service (mode --loop)
+│   ├── bot.service        # systemd service (oneshot, dipicu timer)
 │   └── bot.timer          # systemd timer (tiap menit)
 ├── migrations/
 │   └── 001_reminder_types.sql   # OPSIONAL: longgarkan CHECK reminders

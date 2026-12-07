@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../lib/auth';
 import { loadSettings, saveSettings, type SettingsView } from '../../lib/store';
+import { fetchWithAuth } from '../../lib/supabase';
 
 export default function PengaturanPage() {
   const { role } = useAuth();
@@ -25,7 +26,7 @@ export default function PengaturanPage() {
   async function pollGps() {
     setGpsBusy(true); setGpsMsg('Memanggil /api/gps-poll…');
     try {
-      const res = await fetch('/api/gps-poll', { cache: 'no-store' });
+      const res = await fetchWithAuth('/api/gps-poll', { cache: 'no-store' });
       const j = await res.json();
       setGpsMsg(`${j.status}: ${j.message} (posisi tersimpan: ${j.positions_saved ?? 0}, overspeed: ${j.overspeed_detected ?? 0})`);
     } catch (e: any) { setGpsMsg('Gagal memanggil /api/gps-poll: ' + (e?.message ?? e)); }

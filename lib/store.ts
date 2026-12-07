@@ -3,7 +3,7 @@
 // supaya aplikasi bisa dicoba sebelum Supabase dihubungkan. Banner demo tampil di UI.
 import { getSupabase, isSupabaseConfigured } from './supabase';
 import { normalizeSuratJalan, duplicateSuratJalanMessage } from './validation';
-import { DEMO_TRIPS, DEMO_REMINDERS, DEMO_OVERSPEED, type DemoTrip } from './seed';
+import { DEMO_TRIPS, DEMO_REMINDERS, DEMO_OVERSPEED, DEMO_DT, type DemoTrip } from './seed';
 
 /** Cek duplikat Nomor Surat Jalan (ternormalisasi). Kembalikan info ritase pemakai bila ada. */
 export async function checkSuratJalanDuplicate(suratJalan: string): Promise<{ dt_code: string; tanggal: string } | null> {
@@ -59,11 +59,19 @@ export interface ReminderView {
 const LS_TRIPS = 'mh_demo_trips_v1';
 const LS_REMINDERS = 'mh_demo_reminders_v1';
 
+const LS_REM_STATUS = 'mh_demo_rem_status';
+
 function demoTrips(): TripView[] {
   if (typeof window === 'undefined') return DEMO_TRIPS as TripView[];
   try {
     const extra = JSON.parse(localStorage.getItem(LS_TRIPS) || '[]') as TripView[];
-    return [...(DEMO_TRIPS as TripView[]), ...extra];
+    // Deduplikasi per id: baris localStorage (mis. ritase contoh yang sudah
+    // ditimbang) MENIMPA baris seed dengan id yang sama — tanpa ini satu
+    // ritase muncul dua kali (OPEN + CLOSE).
+    const map = new Map<string, TripView>();
+    (DEMO_TRIPS as TripView[]).forEach((t) => map.set(t.id, t));
+    extra.forEach((t) => { if (t?.id) map.set(t.id, t); });
+    return Array.from(map.values());
   } catch { return DEMO_TRIPS as TripView[]; }
 }
 function demoReminders(): ReminderView[] {
@@ -71,8 +79,21 @@ function demoReminders(): ReminderView[] {
   try {
     const extra = JSON.parse(localStorage.getItem(LS_REMINDERS) || '[]') as ReminderView[];
     const base = DEMO_REMINDERS as unknown as ReminderView[];
-    return [...base, ...extra];
+    // Status reminder demo dibaca dari mh_demo_rem_status (ditulis markReminder)
+    // supaya status seed (mis. rem-seed-1 -> DIBACA) tidak hilang saat refresh.
+    const ov = JSON.parse(localStorage.getItem(LS_REM_STATUS) || '{}') as Record<string, string>;
+    return [...base, ...extra].map((r) => (ov[r.id] ? { ...r, status: ov[r.id] as ReminderView['status'] } : r));
   } catch { return DEMO_REMINDERS as unknown as ReminderView[]; }
+}
+
+// HH:MM dalam WIB dari timestamptz (Supabase mengembalikan string ISO UTC,
+// mis. "...T05:00:00+00:00"). JANGAN .slice(11,16) mentah: itu jam UTC,
+// 7 jam lebih lambat dari WIB.
+function toWIBTime(ts: string): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '-';
+  // en-GB supaya pemisahnya titik dua ("12:00"), bukan titik ("12.00") ala id-ID.
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
 }
 
 export async function loadTrips(): Promise<TripView[]> {
@@ -93,8 +114,8 @@ export async function loadTrips(): Promise<TripView[]> {
       dt_capacity_ton: Number(r.master_dt?.capacity_ton ?? 0), driver: r.driver_name,
       seam: r.master_seams?.code ?? '-', quality: r.master_qualities?.code ?? '-',
       excavator: r.master_excavators?.code ?? '-',
-      jam_masuk: r.jam_masuk_tambang ? String(r.jam_masuk_tambang).slice(11, 16) : '-',
-      jam_keluar: r.jam_keluar_tambang ? String(r.jam_keluar_tambang).slice(11, 16) : '-',
+      jam_masuk: r.jam_masuk_tambang ? toWIBTime(String(r.jam_masuk_tambang)) : '-',
+      jam_keluar: r.jam_keluar_tambang ? toWIBTime(String(r.jam_keluar_tambang)) : '-',
       status: r.status, no_surat_timbangan: wb?.no_surat_timbangan, bruto_ton: wb?.bruto_ton,
       tara_ton: wb?.tara_ton, netto_ton: wb?.netto_ton, tempat_timbang: wb?.tempat_timbang,
       dumping: r.dumping_location ?? undefined, loading_h: r.loading_h ?? undefined,
@@ -118,6 +139,23 @@ export async function loadOverspeed(): Promise<any[]> {
   const { data, error } = await sb.from('overspeed_events').select('*').order('created_at', { ascending: false }).limit(200);
   if (error || !data) return DEMO_OVERSPEED as any[];
   return data;
+}
+
+export interface MasterDt { code: string; vendor: string; capacity_ton: number; imei?: string | null; }
+
+/** Daftar DT master: dari Supabase (master_dt) bila terkonfigurasi,
+ *  kalau tidak -> DEMO_DT (mode demo, jelas di UI). Dipakai form ritase
+ *  supaya DT baru yang ditambah Admin Pengawas bisa dipilih. */
+export async function loadMasterDt(): Promise<MasterDt[]> {
+  const fallback = DEMO_DT.map((d) => ({ ...d }));
+  const sb = getSupabase();
+  if (!sb) return fallback;
+  const { data, error } = await sb.from('master_dt')
+    .select('code,capacity_ton,imei,master_vendors(name)').order('code', { ascending: true });
+  if (error || !data) return fallback;
+  return data.map((d: any) => ({
+    code: d.code, vendor: d.master_vendors?.name ?? '-', capacity_ton: Number(d.capacity_ton ?? 0), imei: d.imei ?? null,
+  }));
 }
 
 /** Simpan ritase baru. Mode Supabase: insert ke trips. Mode demo: localStorage. */
@@ -184,7 +222,10 @@ export async function saveWeighbridge(input: {
     if (!t) return { ok: false, error: `Ritase Surat Jalan ${input.surat_jalan} tidak ditemukan. Checker Pit harus input dulu.` };
     const updated = trips.map((x) => x.id === t.id ? { ...x, status: 'CLOSE' as const, no_surat_timbangan: input.no_surat_timbangan, bruto_ton: input.bruto_ton, tara_ton: input.tara_ton, netto_ton: netto, tempat_timbang: input.tempat_timbang, weighed_at: input.weighed_at, weighed_by_name: input.weighed_by_name } : x);
     try {
-      const extra = updated.filter((x) => !x.is_seed);
+      // Simpan SEMUA baris yang berubah, termasuk ritase contoh (is_seed) yang
+      // baru ditimbang — memfilter !is_seed membuang update CLOSE-nya sehingga
+      // ritase contoh kembali OPEN setelah refresh.
+      const extra = updated.filter((x) => !x.is_seed || x.id === t.id);
       localStorage.setItem(LS_TRIPS, JSON.stringify(extra));
       const overweight = netto > t.dt_capacity_ton;
       if (overweight) {
@@ -195,7 +236,7 @@ export async function saveWeighbridge(input: {
       return { ok: true, netto_ton: netto, overweight };
     } catch { return { ok: false, error: 'Gagal menyimpan (localStorage).' }; }
   }
-  const { data: trip, error: terr } = await sb.from('trips').select('id').eq('surat_jalan', normSj).single();
+  const { data: trip, error: terr } = await sb.from('trips').select('id,master_dt(capacity_ton)').eq('surat_jalan', normSj).single();
   if (terr || !trip) return { ok: false, error: `Ritase Surat Jalan ${input.surat_jalan} tidak ditemukan.` };
   const { error } = await sb.from('weighbridge').insert({
     trip_id: trip.id, no_surat_timbangan: input.no_surat_timbangan,
@@ -203,7 +244,11 @@ export async function saveWeighbridge(input: {
     tempat_timbang: input.tempat_timbang, driver_name: input.driver,
     weighed_by_name: input.weighed_by_name, weighed_at: input.weighed_at,
   });
-  return error ? { ok: false, error: error.message } : { ok: true, netto_ton: netto };
+  if (error) return { ok: false, error: error.message };
+  // Flag overweight (dipakai banner peringatan di halaman timbangan).
+  // Reminder OVERWEIGHT-nya dibuat trigger DB saat INSERT weighbridge.
+  const cap = Number((trip as any).master_dt?.capacity_ton ?? 0);
+  return { ok: true, netto_ton: netto, overweight: cap > 0 ? netto > cap : false };
 }
 
 export async function markReminder(id: string, status: 'DIBACA' | 'DITINDAKLANJUTI'): Promise<void> {
@@ -213,8 +258,8 @@ export async function markReminder(id: string, status: 'DIBACA' | 'DITINDAKLANJU
       const rems = demoReminders().map((r) => r.id === id ? { ...r, status } : r);
       localStorage.setItem(LS_REMINDERS, JSON.stringify(rems.filter((r) => !String(r.id).startsWith('rem-seed'))));
       // simpan status seed juga agar tidak hilang saat refresh: simpan override
-      const ov = JSON.parse(localStorage.getItem('mh_demo_rem_status') || '{}');
-      ov[id] = status; localStorage.setItem('mh_demo_rem_status', JSON.stringify(ov));
+      const ov = JSON.parse(localStorage.getItem(LS_REM_STATUS) || '{}');
+      ov[id] = status; localStorage.setItem(LS_REM_STATUS, JSON.stringify(ov));
     } catch { /* abaikan */ }
     return;
   }

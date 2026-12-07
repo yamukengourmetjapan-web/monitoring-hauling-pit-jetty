@@ -1,11 +1,15 @@
 import { NextResponse } from 'next/server';
-import { getSupabaseAdmin } from '../../../lib/supabase';
+import { getSupabaseAdmin, isCronOrSession } from '../../../lib/supabase';
 import { parseLocationsPayload, zoneForPosition, type GpsRawPosition } from '../../../lib/gps';
 import { SPEED_LIMITS, OVERSPEED_MIN_SECONDS } from '../../../lib/constants';
 
-// Polling GPS gpsserver.id — dipanggil Vercel Cron tiap menit (vercel.json)
+// Polling GPS gpsserver.id — dijadwalkan cron tiap menit (vercel.json — hanya jalan di Vercel; di Netlify dipicu dari luar/manual)
 // dan bisa dipanggil manual dari halaman Pengaturan.
-// Auth cron: Vercel mengirim header Authorization: Bearer <CRON_SECRET>.
+// Auth (B1): header Authorization: Bearer <CRON_SECRET> (cron resmi
+// mengirim ini otomatis bila env CRON_SECRET diset) ATAU Bearer token sesi
+// Supabase yang valid (tombol manual di dashboard). Tanpa keduanya -> 401.
+// WAJIB isi CRON_SECRET di Netlify > Site settings > Environment variables,
+// kalau tidak cron tiap menit akan 401.
 // Tanpa GPS_API_KEY -> status "not_configured", TIDAK mengarang data posisi.
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +20,20 @@ async function logPoll(status: string, positions: number, overspeed: number, mes
 }
 
 export async function GET(req: Request) {
+  // ---------- 0. Auth ----------
+  if (!(await isCronOrSession(req))) {
+    return NextResponse.json(
+      {
+        status: 'unauthorized',
+        positions_saved: 0,
+        overspeed_detected: 0,
+        message:
+          'Tidak diizinkan: /api/gps-poll butuh header Authorization Bearer <CRON_SECRET> (cron resmi) atau token sesi login Supabase (tombol manual di Pengaturan).',
+      },
+      { status: 401 },
+    );
+  }
+
   const started = new Date().toISOString();
   const apiKey = process.env.GPS_API_KEY;
   const baseUrl = process.env.GPS_API_BASE_URL || 'https://gpsserver.id/api/api.php';
@@ -24,8 +42,8 @@ export async function GET(req: Request) {
   const routeImei = url.searchParams.get('route'); // ?route=IMEI&from=YYYY-MM-DD HH:mm&to=...
 
   if (!apiKey) {
-    await logPoll('not_configured', 0, 0, 'GPS_API_KEY belum diisi di environment variable Vercel.');
-    return NextResponse.json({ status: 'not_configured', positions_saved: 0, overspeed_detected: 0, message: 'GPS belum terhubung: GPS_API_KEY belum diisi. Isi di Vercel > Settings > Environment Variables, lalu redeploy.', checked_at: started });
+    await logPoll('not_configured', 0, 0, 'GPS_API_KEY belum diisi di environment variable (Netlify).');
+    return NextResponse.json({ status: 'not_configured', positions_saved: 0, overspeed_detected: 0, message: 'GPS belum terhubung: GPS_API_KEY belum diisi. Isi di Netlify > Site settings > Environment variables, lalu redeploy.', checked_at: started });
   }
   if (!admin) {
     return NextResponse.json({ status: 'error', positions_saved: 0, overspeed_detected: 0, message: 'Supabase belum dikonfigurasi (SUPABASE_SERVICE_ROLE_KEY kosong) sehingga posisi tidak bisa disimpan.', checked_at: started }, { status: 500 });
@@ -63,27 +81,48 @@ export async function GET(req: Request) {
       });
       if (!error) saved++;
 
-      // Overspeed: hanya bila 2 posisi berurutan (<=30 detik) sama-sama di atas batas.
-      // Ini pendekatan anti-spike GPS; batas 10 detik dipenuhi bila interval poll ~10 detik.
+      // Overspeed: hanya bila 2 posisi BERBEDA yang berurutan (<=60 detik)
+      // sama-sama di atas batas. Ini pendekatan anti-spike GPS.
+      // (B5) Titik pertama DT (baru 1 baris tersimpan) TIDAK boleh memicu
+      // reminder: prev[1] harus ada — dulu prev?.[1] jatuh ke prev?.[0]
+      // (dirinya sendiri, gapS=0) sehingga satu spike langsung jadi
+      // reminder OVERSPEED palsu.
       if (p.speed_kmh > zone.limit_kmh) {
         const { data: prev } = await admin.from('gps_positions')
           .select('speed_kmh,recorded_at').eq('imei', p.imei)
           .order('recorded_at', { ascending: false }).limit(2);
-        const prevSpeed = prev?.[1]?.speed_kmh ?? prev?.[0]?.speed_kmh;
-        const prevTime = prev?.[1]?.recorded_at ?? prev?.[0]?.recorded_at;
+        const prevRow = prev?.[1]; // posisi SEBELUMNYA yang berbeda; wajib ada
+        if (!prevRow) continue;
+        const prevSpeed = prevRow.speed_kmh;
+        const prevTime = prevRow.recorded_at;
         const gapS = prevTime ? (new Date(p.time_utc).getTime() - new Date(prevTime).getTime()) / 1000 : 999;
         if (prevSpeed != null && Number(prevSpeed) > zone.limit_kmh && gapS <= 60) {
           const duration = Math.max(OVERSPEED_MIN_SECONDS + 1, Math.round(gapS));
-          await admin.from('overspeed_events').insert({
+          // (B6) Simpan event dulu, ambil id-nya, lalu tautkan reminder ke
+          // event itu via reminders.overspeed_event_id (migrasi 003) —
+          // PDF nanti hanya memakai event yang tertaut ini, bukan event
+          // terbaru DT itu dan bukan filter driver_name.
+          const { data: ev, error: evErr } = await admin.from('overspeed_events').insert({
             dt_code: dt ? (dt as any).code : p.imei, driver_name: null,
             vendor_name: null, zone: zone.zone, speed_kmh: p.speed_kmh,
             limit_kmh: zone.limit_kmh, duration_s: duration,
             location: `lat ${p.lat.toFixed(5)}, lng ${p.lng.toFixed(5)}`,
-          });
-          await admin.from('reminders').insert({
+          }).select('id').single();
+          if (evErr || !ev?.id) continue;
+          const reminderBase = {
             type: 'OVERSPEED', dt_code: dt ? (dt as any).code : p.imei, driver_name: null, vendor_name: null,
             message: `REMINDER OVERSPEED — ${dt ? (dt as any).code : p.imei}: ${p.speed_kmh} km/jam di zona ${zone.zone} (batas ${zone.limit_kmh} km/jam) selama ~${duration} detik. Mohon patuhi batas kecepatan.`,
+          };
+          // Degrade gracefully sampai migrasi 003 diterapkan: bila kolom
+          // overspeed_event_id belum ada (42703), simpan reminder tanpa
+          // tautan daripada kehilangan reminder sama sekali.
+          const { error: remErr } = await admin.from('reminders').insert({
+            ...reminderBase,
+            overspeed_event_id: ev.id,
           });
+          if (remErr && (remErr as { code?: string }).code === '42703') {
+            await admin.from('reminders').insert(reminderBase);
+          }
           overspeed++;
         }
       }

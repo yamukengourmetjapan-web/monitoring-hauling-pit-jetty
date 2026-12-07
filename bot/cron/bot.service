@@ -1,14 +1,18 @@
 [Unit]
-Description=Bot Pemantau Hauling Pit-Jetty (mode loop)
+Description=Bot Pemantau Hauling Pit-Jetty (sekali jalan, dipicu timer)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=oneshot
 # SESUAIKAN: path repo dan user di mesin ini.
 WorkingDirectory=/home/user/monitoring-hauling-deploy/bot
 EnvironmentFile=/home/user/monitoring-hauling-deploy/bot/.env
-ExecStart=/usr/bin/python3 bot.py --loop 60
+# Sekali jalan per pemicu (tanpa --loop): bot.timer memanggil service ini
+# tiap menit. JANGAN pakai Type=simple + --loop 60 di sini — itu membuat
+# proses loop jalan terus dan timer tiap menit menumpuk proses loop baru.
+# Mode --loop tetap ada di bot.py untuk pemakaian manual / non-systemd.
+ExecStart=/usr/bin/python3 bot.py
 Restart=on-failure
 RestartSec=30
 StandardOutput=append:/home/user/monitoring-hauling-deploy/bot/bot.log

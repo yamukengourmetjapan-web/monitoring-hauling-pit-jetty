@@ -114,6 +114,12 @@ def fmt_tanggal(dt):
     dt = dt.astimezone(WIB)
     return f"{dt.day} {BULAN_ID_PANJANG[dt.month]} {dt.year}"
 
+def fmt_tanggal_id(d):
+    """date (bukan datetime) -> '26 November 2026', bulan Indonesia.
+    Dipakai untuk tanggal EOM — JANGAN strftime('%d %b %Y') karena %b
+    memakai nama bulan locale sistem (Inggris: Aug/Sep)."""
+    return f"{d.day} {BULAN_ID_PANJANG[d.month]} {d.year}"
+
 def parse_iso(s):
     """Parse ISO-8601 (dengan Z / +07:00 / tanpa zona) -> datetime aware WIB."""
     if s is None:
@@ -196,9 +202,11 @@ def tpl_stop(a):
         f"({a['lat']}, {a['lng']}), mesin menyala, {a['waktu']}. Mohon cek kondisi DT/driver."
     )
 
-def tpl_hourly_summary(s):
+def tpl_hourly_summary(s, judul="RINGKASAN PER JAM"):
+    # Judul diparameterisasi karena template yang sama dipakai ringkasan
+    # akhir shift (templates.md §8: judul "RINGKASAN SHIFT", isi sama).
     return (
-        f"RINGKASAN PER JAM — {s['tanggal']} pukul {s['jam']}: produksi hari ini {fmt_ton(s['actual_ton'])} ton "
+        f"{judul} — {s['tanggal']} pukul {s['jam']}: produksi hari ini {fmt_ton(s['actual_ton'])} ton "
         f"dari target {fmt_ton(s['target_ton'])} ton ({s['pct']}%), {s['trips_close']} ritase CLOSE, "
         f"{s['trips_open']} ritase masih OPEN, {s['overspeed']} overspeed, {s['overweight']} overweight. "
         f"Status: {s['status']}."
@@ -795,13 +803,13 @@ def run_once(store, now, args, state):
         summaries.append(("RINGKASAN_HARIAN", tpl_daily_summary(stats)))
         state["daily_summary_dates"].append(date_str)
     elif want_shift and date_str not in state["shift_summary_dates"]:
-        summaries.append(("RINGKASAN_SHIFT", tpl_hourly_summary(stats)))
+        summaries.append(("RINGKASAN_SHIFT", tpl_hourly_summary(stats, "RINGKASAN SHIFT")))
         state["shift_summary_dates"].append(date_str)
     elif want_hourly:
         summaries.append(("RINGKASAN_PER_JAM", tpl_hourly_summary(stats)))
     if want_eom and str(eom_start) not in state["eom_summary_periods"]:
         eom_stats = dict(stats)
-        eom_stats["tanggal"] = f"{eom_start.strftime('%d %b %Y')} – {eom_end.strftime('%d %b %Y')}"
+        eom_stats["tanggal"] = f"{fmt_tanggal_id(eom_start)} – {fmt_tanggal_id(eom_end)}"
         summaries.append(("RINGKASAN_EOM", tpl_daily_summary(eom_stats)))
         state["eom_summary_periods"].append(str(eom_start))
 

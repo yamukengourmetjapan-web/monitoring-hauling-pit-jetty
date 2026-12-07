@@ -59,6 +59,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const sb = getSupabase();
     if (sb) await sb.auth.signOut();
     setEmail(null);
+    // Reset peran ke 'pm' (lihat saja) — jangan biarkan peran checker/admin
+    // sebelumnya menempel setelah keluar.
+    setRole('pm');
+    try { localStorage.setItem(LS_ROLE, 'pm'); } catch { /* abaikan */ }
   };
   return <Ctx.Provider value={{ configured, email, role, demo: !configured, loading, setDemoRole, signOut }}>{children}</Ctx.Provider>;
 }
