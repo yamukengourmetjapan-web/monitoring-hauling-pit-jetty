@@ -20,9 +20,9 @@ dashboard produksi realtime, reminder overweight/overspeed, Peta Live GPS, segme
 
 | Kebutuhan | Keterangan |
 |---|---|
-| Akun Vercel (gratis) | Untuk hosting aplikasi. Daftar di vercel.com. |
+| Akun Netlify (gratis) | Untuk hosting aplikasi. Daftar di netlify.com. |
 | Project Supabase | **Kamu SUDAH punya — pakai project itu saja, jangan buat baru.** Nanti kamu kirim link project-nya, atau buka sendiri dashboard-nya. |
-| Repo ini | Upload ke GitHub (atau deploy langsung dari folder ini via Vercel CLI). |
+| Repo ini | Upload ke GitHub (atau deploy langsung dari folder ini via Netlify CLI). |
 | (Opsional) API key gpsserver.id | Untuk GPS live. Bukan password — minta/buat API key di akun gpsserver.id. Kalau belum ada, aplikasi tetap jalan, GPS menampilkan "belum terhubung". |
 
 **Tidak ada kredensial apa pun yang di-hardcode di repo ini.** Semua koneksi lewat environment variable.
@@ -41,36 +41,42 @@ dashboard produksi realtime, reminder overweight/overspeed, Peta Live GPS, segme
 4. Masih di SQL Editor → **New query** → salin seluruh `supabase/seed.sql` → **Run**.
    - Ini mengisi master data: vendor PT.BPH/PT.BBP/PT.MAS/PT.LHL, excavator CEK-67 (PC 300) & CEK-62 (PC 200), 27 seam + 4 quality + **40 kombinasi seam+quality yang valid** (dari AKTUAL SAMPLING), driver, DT, dan **5 ritase CONTOH + 1 ritase OPEN** dari Daily 26 Agt 2026 (ditandai `is_seed = true`).
    - **Nomor Surat Jalan dijamin unik**: unique constraint + unique index + trigger normalisasi (trim + UPPERCASE). Duplikat ditolak di form, di server, dan di database — checker tidak bisa lolos dengan spasi/huruf kecil.
-5. Ambil kredensial untuk Vercel (jangan dikirim lewat chat biasa — isi langsung di dashboard Vercel):
+5. Ambil kredensial untuk Netlify (jangan dikirim lewat chat biasa — isi langsung di dashboard Netlify):
    - **Project Settings → API** → `Project URL` (= `NEXT_PUBLIC_SUPABASE_URL`) dan `anon public` key (= `NEXT_PUBLIC_SUPABASE_ANON_KEY`).
    - Di halaman yang sama → `service_role` key (= `SUPABASE_SERVICE_ROLE_KEY`, **rahasia, hanya server** — jangan pakai `NEXT_PUBLIC_`).
-6. Lanjut ke bagian 3 (deploy Vercel).
+   - `ROADIQ_INGEST_KEY` — string acak panjang yang sama dengan yang dimasukkan di layar Pengaturan Sinkronisasi tiap HP DT (tanpa ini `/api/roadiq-ingest` menjawab 503).
+6. Lanjut ke bagian 3 (deploy Netlify).
 
-## 3. Deploy ke Vercel
+## 3. Deploy ke Netlify (LIVE: https://monitoring-hauling-pit-jetty.netlify.app)
 
 ### Opsi A — via GitHub (disarankan)
 1. Buat repo GitHub baru, upload seluruh isi folder ini (`git init`, `git add .`, `git commit`, `git push`).
    - Pastikan `.env.local` **tidak** ikut ter-commit (sudah ada di `.gitignore`).
-2. Vercel → **Add New → Project** → **Import** repo GitHub tersebut.
-3. Di **Environment Variables**, isi:
+2. Netlify → **Add new site → Import an existing project** → pilih repo GitHub tersebut.
+3. Di **Site settings → Environment variables**, isi:
    - `NEXT_PUBLIC_SUPABASE_URL` — dari langkah 2.5
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY` — dari langkah 2.5
    - `SUPABASE_SERVICE_ROLE_KEY` — dari langkah 2.5
+   - `ROADIQ_INGEST_KEY` — dari langkah 2.5 (wajib untuk upload ROADIQ)
    - `GPS_API_KEY` — (opsional) API key gpsserver.id
    - `GPS_API_BASE_URL` — (opsional) default `https://gpsserver.id/api/api.php`
    - `CRON_SECRET` — string acak panjang (untuk melindungi `/api/gps-poll`)
-4. **Deploy**. Vercel memberi URL, misal `https://monitoring-hauling-pit-jetty.vercel.app`.
-   - Cron di `vercel.json` otomatis memanggil `/api/gps-poll` tiap menit (perlu plan Vercel yang mendukung Cron — di Hobby, cron harian/menitan tersedia dengan batas; bila cron tidak jalan, polling tetap bisa dipicu manual dari halaman Pengaturan → "Poll GPS sekarang").
+4. **Deploy**. Netlify memberi URL, misal `https://monitoring-hauling-pit-jetty.netlify.app`.
+   - Catatan: `vercel.json` di repo ini TIDAK jalan di Netlify (cron Vercel saja) — polling GPS dijadwalkan dari luar atau dipicu manual dari halaman Pengaturan → "Poll GPS sekarang". GPS saat ini digantikan ROADIQ (upload tiap 30 menit dari HP DT).
 
-### Opsi B — via Vercel CLI
+### Opsi B — via Netlify CLI
 ```bash
-npm install -g vercel
+npm install -g netlify-cli
 cd monitoring-hauling-deploy
 cp .env.example .env.local   # lalu isi nilainya
-vercel login
-vercel --prod
-# lalu isi env di dashboard: vercel.com → project → Settings → Environment Variables
+netlify login
+netlify deploy --prod --build
+# lalu isi env di dashboard: app.netlify.com → site → Site settings → Environment variables
+# (Bila `netlify login` gagal karena folder config tidak bisa ditulis, jalankan dengan
+#  XDG_CONFIG_HOME=/tmp/nc di depan perintah netlify.)
 ```
+
+> **Riwayat deploy:** Vercel sempat dicoba 7 Des 2026 tapi ditinggalkan — akun baru minta verifikasi nomor HP (user di hutan, tanpa sinyal GSM). Cloudflare Pages juga dicoba tapi build GAGAL (adapter next-on-pages tidak cocok dengan Next.js 14.2.5 — `async_hooks` tidak ter-resolve); file `wrangler.toml` dan dependensi Cloudflare sudah DIHAPUS dari repo. Deploy yang live adalah Netlify.
 
 ### Jalankan lokal (sebelum deploy)
 ```bash
@@ -190,7 +196,7 @@ monitoring-hauling-deploy/
 │        validation.ts (validasi form + normalisasi Surat Jalan)
 │        auth.tsx, supabase.ts (env saja, tanpa hardcode), types.ts
 ├── supabase/  schema.sql (termasuk tabel violation_letters + daily_targets target >= 0), seed.sql
-├── vercel.json  (cron /api/gps-poll tiap menit)
+├── vercel.json  (cron /api/gps-poll tiap menit — HANYA jalan di Vercel, tidak aktif di Netlify)
 ├── package.json, next.config.js, tsconfig.json
 ├── .env.example, .gitignore
 └── README_DEPLOY.md (file ini)
