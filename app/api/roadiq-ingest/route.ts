@@ -467,9 +467,10 @@ export async function POST(req: Request) {
     });
 
     try {
-      // Upsert berdasarkan segment_key (identitas ROADIQ, unique sejak
-      // migrasi 002) — BUKAN segment_no. Dua key space berbagi tabel ini:
-      // segmen ROADIQ (~20 m, key "$tripId:segment:$index") dan segmen GPS
+      // Upsert berdasarkan segment_key (identitas ROADIQ; index unique
+      // BIASA sejak migrasi 003 — partial index dari 002 tidak bisa
+      // dipakai ON CONFLICT dan membuat upsert gagal 42P10).
+      // Dua key space berbagi tabel ini: segmen ROADIQ (~20 m, key "$tripId:segment:$index") dan segmen GPS
       // (100 m, key "gps:<n>" dari POST /api/road-segments). segment_no
       // boleh sama antar trip, jadi onConflict segment_no di sini salah.
       // Dedup dulu di dalam satu request: upsert Postgres gagal bila
@@ -509,6 +510,15 @@ export async function POST(req: Request) {
         // lain. Samples sudah tersimpan; segmen ditahan sampai 003 jalan.
         segmentsNote =
           'migrasi 003 belum diterapkan (segment_no masih unique global — segmen ROADIQ bentrok)';
+      } else if (
+        code === '42P10' ||
+        msg.includes('no unique or exclusion constraint matching the on conflict specification')
+      ) {
+        // Migrasi 003 belum diterapkan: index segment_key masih partial
+        // (dari 002) sehingga ON CONFLICT (segment_key) ditolak Postgres.
+        // Samples sudah tersimpan; segmen ditahan sampai 003 jalan.
+        segmentsNote =
+          'migrasi 003 belum diterapkan (index segment_key belum cocok untuk upsert)';
       } else {
         return NextResponse.json(
           {

@@ -7,8 +7,9 @@
 --   TIDAK BISA dijalankan otomatis (password DB hilang, tidak ada akses DDL).
 --
 --   Sampai migrasi ini diterapkan, endpoint tetap jalan (degrade gracefully):
---   - POST /api/roadiq-ingest: segmen yang bentrok segment_no dicatat di
---     segments_note, samples tetap tersimpan (200, bukan 500).
+--   - POST /api/roadiq-ingest: segmen yang bentrok segment_no ATAU yang
+--     upsert-nya ditolak karena index segment_key masih partial (42P10)
+--     dicatat di segments_note, samples tetap tersimpan (200, bukan 500).
 --   - GET /api/gps-poll: reminder overspeed tetap dibuat tanpa tautan
 --     event (kolom overspeed_event_id belum ada).
 --   - POST /api/road-segments: agregat dihitung tapi tidak tersimpan.
@@ -98,8 +99,12 @@ create policy "reminders insert timbangan" on public.reminders for insert
 --     menjadi 'gps:<segment_no>' — jadi SEMUA baris punya key unik.
 --  2. unique(segment_no) global DICABUT; diganti partial unique index
 --     yang hanya berlaku untuk baris GPS (segment_key IS NULL).
---  3. unique segment_key (parsial, dari 002) dipertahankan — identitas
---     ROADIQ "$tripId:segment:$index" dan GPS "gps:<n>" tidak bisa bentrok.
+--  3. unique segment_key sebagai index BIASA (bukan partial). Partial index
+--     (WHERE segment_key IS NOT NULL, seperti di 002) TIDAK bisa dipakai
+--     ON CONFLICT (segment_key) dari PostgREST/supabase-js — Postgres
+--     menolak dengan 42P10 dan semua upsert segmen gagal HTTP 500.
+--     Unique index biasa tetap mengizinkan banyak NULL.
+--     (Identitas ROADIQ "$tripId:segment:$index" dan GPS "gps:<n>".)
 alter table public.road_segments
   add column if not exists segment_key text;
 
@@ -127,11 +132,13 @@ create unique index if not exists idx_road_segments_segment_no_gps
   on public.road_segments (segment_no)
   where segment_key is null;
 
--- Unique segment_key (identitas ROADIQ + GPS). Sudah ada dari 002 sebagai
--- partial index; buat lagi di sini supaya 003 mandiri bila 002 terlewat.
+-- Unique segment_key (identitas ROADIQ + GPS) sebagai index BIASA.
+-- WAJIB non-partial: ON CONFLICT (segment_key) tidak bisa memakai partial
+-- index (002) — Postgres 42P10, semua upsert segmen gagal 500.
+-- Drop dulu partial index lama, lalu buat ulang tanpa WHERE.
+drop index if exists public.idx_road_segments_segment_key;
 create unique index if not exists idx_road_segments_segment_key
-  on public.road_segments (segment_key)
-  where segment_key is not null;
+  on public.road_segments (segment_key);
 
 -- ---------- (B6) Tautan reminder -> overspeed_event ----------
 -- PDF surat peringatan harus memakai event milik reminder itu, bukan

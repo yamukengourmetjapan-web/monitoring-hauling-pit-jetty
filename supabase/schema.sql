@@ -197,8 +197,13 @@ create table if not exists public.road_segments (
 );
 -- TIDAK ADA unique(segment_no) global: segmen ROADIQ dan GPS berbagi tabel
 -- dengan key space berbeda (ROADIQ "$tripId:segment:$index", GPS "gps:<n>").
--- Uniknya: segment_key (partial unique index, lihat blok migrasi 003 di
--- bawah) + segment_no hanya unik untuk baris GPS (segment_key IS NULL).
+-- Uniknya: segment_key (unique index BIASA, lihat bawah) + segment_no hanya
+-- unik untuk baris GPS (segment_key IS NULL).
+-- PENTING: index segment_key WAJIB non-partial. Partial index
+-- (WHERE segment_key IS NOT NULL, seperti di migrasi 002) TIDAK bisa dipakai
+-- ON CONFLICT (segment_key) dari PostgREST/supabase-js — Postgres menolak
+-- dengan 42P10 dan semua upsert segmen gagal HTTP 500. Unique index biasa
+-- tetap mengizinkan banyak NULL, jadi baris GPS tanpa key tetap aman.
 alter table public.road_segments add column if not exists segment_key text;
 update public.road_segments set segment_key = 'gps:' || segment_no where segment_key is null;
 do $$ begin
@@ -212,8 +217,9 @@ do $$ begin
 end $$;
 create unique index if not exists idx_road_segments_segment_no_gps
   on public.road_segments (segment_no) where segment_key is null;
+drop index if exists public.idx_road_segments_segment_key;
 create unique index if not exists idx_road_segments_segment_key
-  on public.road_segments (segment_key) where segment_key is not null;
+  on public.road_segments (segment_key);
 
 create table if not exists public.poll_log (
   id uuid primary key default gen_random_uuid(),
