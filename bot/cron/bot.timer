@@ -1,0 +1,9 @@
+[Unit]
+Description=Bot Pemantau Hauling Pit-Jetty — jalan tiap menit
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

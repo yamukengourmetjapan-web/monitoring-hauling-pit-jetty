@@ -1,0 +1,79 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import { loadReminders, loadOverspeed, markReminder, type ReminderView } from '../../lib/store';
+import { SPEED_LIMITS } from '../../lib/constants';
+
+export default function HsePage() {
+  const [reminders, setReminders] = useState<ReminderView[]>([]);
+  const [overspeed, setOverspeed] = useState<any[]>([]);
+  const [segments, setSegments] = useState<any[]>([]);
+  const [segMsg, setSegMsg] = useState('');
+
+  const refresh = useCallback(async () => {
+    const [r, o] = await Promise.all([loadReminders(), loadOverspeed()]);
+    setReminders(r); setOverspeed(o);
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  async function loadSegments() {
+    setSegMsg('Menghitung segmen dari data GPS…');
+    try {
+      const res = await fetch('/api/road-segments', { cache: 'no-store' });
+      const j = await res.json();
+      setSegments(j.segments ?? []);
+      setSegMsg(j.message ?? (j.segments?.length ? `${j.segments.length} segmen dihitung.` : 'Belum ada data GPS.'));
+    } catch { setSegMsg('Gagal memuat segmen jalan.'); }
+  }
+
+  async function mark(id: string, status: 'DIBACA' | 'DITINDAKLANJUTI') {
+    await markReminder(id, status);
+    setReminders(await loadReminders().then((r) => r));
+    void refresh();
+  }
+
+  const baru = reminders.filter((r) => r.status === 'BARU');
+  return (
+    <div>
+      <h1 style={{ margin: '4px 0 2px' }}>HSE &amp; Reminder</h1>
+      <p className="muted">Batas kecepatan: Pit {SPEED_LIMITS.pit} km/jam · Haul bermuatan {SPEED_LIMITS.loaded} km/jam · Return kosong {SPEED_LIMITS.empty} km/jam (overspeed = di atas batas &gt;10 detik berturut-turut, anti spike GPS). Overweight = NETTO &gt; kapasitas DT.</p>
+
+      <div className="card">
+        <h2>Reminder untuk driver DT &amp; pengawas hauling vendor ({baru.length} BARU)</h2>
+        <p className="muted">Setiap reminder bisa diunduh sebagai <b>PDF “Surat Peringatan / Reminder Pelanggaran”</b> yang ditujukan kepada <b>driver</b> (tembusan: pengawas hauling vendor) — bukan kepada HSE. PDF berisi detail lokasi &amp; pelanggaran, riwayat driver, dan kolom tanda tangan driver + pengawas.</p>
+        {reminders.length === 0 && <p className="muted">Belum ada reminder.</p>}
+        {reminders.map((r) => (
+          <div key={r.id} className="card" style={{ marginBottom: 10 }}>
+            <span className={`badge ${r.status === 'BARU' ? 'baru' : r.status === 'DIBACA' ? 'dibaca' : 'tindak'}`}>{r.type} · {r.status}</span>
+            <p style={{ margin: '8px 0' }}>{r.message}</p>
+            <p className="muted">{r.dt_code} · {r.driver} · {r.vendor} · {new Date(r.created_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB</p>
+            <a className="btn small" href={`/api/reminders/${r.id}/pdf`} target="_blank" rel="noreferrer">Unduh PDF Surat Peringatan</a>{' '}
+            <button className="btn small secondary" onClick={() => void mark(r.id, 'DIBACA')}>Tandai dibaca</button>{' '}
+            <button className="btn small" onClick={() => void mark(r.id, 'DITINDAKLANJUTI')}>Tandai ditindaklanjuti</button>
+          </div>
+        ))}
+      </div>
+
+      <div className="card">
+        <h2>Event overspeed</h2>
+        {overspeed.length === 0 && <p className="muted">Belum ada event overspeed.</p>}
+        <table><thead><tr><th>DT</th><th>Zona</th><th>Kecepatan</th><th>Batas</th><th>Durasi</th><th>Lokasi</th></tr></thead>
+        <tbody>{overspeed.map((o: any) => (
+          <tr key={o.id}><td>{o.dt_code}<br /><span className="muted">{o.driver_name ?? o.driver ?? ''} · {o.vendor_name ?? o.vendor ?? ''}</span></td><td>{o.zone}</td><td>{o.speed_kmh} km/jam</td><td>{o.limit_kmh} km/jam</td><td>{o.duration_s} detik</td><td>{o.location ?? '—'}</td></tr>
+        ))}</tbody></table>
+      </div>
+
+      <div className="card">
+        <h2>Segmen jalan (ala RoadIQ, per 100 m koridor Pit–Jetty)</h2>
+        <p className="muted">GPS saja TIDAK mendeteksi lubang. Yang diukur: kecepatan rata-rata, jumlah berhenti, dan hotspot lambat — proxy prioritas perbaikan jalan. Perlu accelerometer (misal HP ROADIQ di 1–2 truk contoh) untuk skor getaran per segmen yang sebenarnya.</p>
+        <button className="btn secondary" onClick={() => void loadSegments()}>Hitung segmen dari data GPS</button>
+        {segMsg && <p className="muted">{segMsg}</p>}
+        {segments.length > 0 && (
+          <table><thead><tr><th>Segmen</th><th>Jarak dari Pit</th><th>Kecepatan rata-rata</th><th>Berhenti</th><th>Sampel</th></tr></thead>
+          <tbody>{segments.map((s: any) => (
+            <tr key={s.segment_no}><td>Segmen {s.segment_no}</td><td>{s.distance_from_pit_m}–{s.distance_from_pit_m + 100} m</td><td>{s.avg_speed_kmh} km/jam</td><td>{s.stop_count}</td><td>{s.sample_count}</td></tr>
+          ))}</tbody></table>
+        )}
+      </div>
+    </div>
+  );
+}

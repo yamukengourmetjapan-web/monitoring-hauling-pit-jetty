@@ -1,0 +1,8 @@
+# Bot Pemantau Hauling Pit-Jetty — crontab (Linux / VPS)
+# Pasang dengan: crontab -e   (lalu tempel baris di bawah, sesuaikan path)
+# Bot jalan tiap menit; log ke bot/bot.log; .env dibaca dari folder bot/.
+
+# * * * * * cd /home/user/monitoring-hauling-deploy/bot && /usr/bin/python3 bot.py >> bot.log 2>&1
+
+# Variasi: hanya jam kerja (06:00-19:00 WIB), tiap menit:
+# * 6-19 * * * cd /home/user/monitoring-hauling-deploy/bot && /usr/bin/python3 bot.py >> bot.log 2>&1

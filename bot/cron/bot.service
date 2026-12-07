@@ -1,0 +1,18 @@
+[Unit]
+Description=Bot Pemantau Hauling Pit-Jetty (mode loop)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# SESUAIKAN: path repo dan user di mesin ini.
+WorkingDirectory=/home/user/monitoring-hauling-deploy/bot
+EnvironmentFile=/home/user/monitoring-hauling-deploy/bot/.env
+ExecStart=/usr/bin/python3 bot.py --loop 60
+Restart=on-failure
+RestartSec=30
+StandardOutput=append:/home/user/monitoring-hauling-deploy/bot/bot.log
+StandardError=append:/home/user/monitoring-hauling-deploy/bot/bot.log
+
+[Install]
+WantedBy=multi-user.target

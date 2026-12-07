@@ -1,0 +1,151 @@
+// GET /api/reminders/[id]/pdf — Unduh PDF "Surat Peringatan / Reminder Pelanggaran".
+// Surat ditujukan kepada DRIVER (tembusan: pengawas hauling vendor) — BUKAN kepada HSE.
+// Isi: kop LHL, nomor surat + tanggal, driver (sesuai docket), DT, vendor,
+// Surat Jalan, seam/quality, detail pelanggaran (batas vs aktual, selisih),
+// detail lokasi (zona, segmen, koordinat GPS bila ada), waktu kejadian (WIB),
+// riwayat pelanggaran driver, tindakan yang diminta, tanda tangan driver + pengawas.
+// PDF yang diterbitkan dicatat di tabel violation_letters (bila Supabase terhubung).
+// Mode demo (Supabase belum dikonfigurasi): PDF dibuat dari data contoh seed.
+import { NextResponse } from 'next/server';
+import { getSupabaseAdmin } from '../../../../../lib/supabase';
+import {
+  buildViolationPdfBuffer, letterNoFor,
+  type ViolationPdfData, type ViolationHistoryItem,
+} from '../../../../../lib/violation-pdf';
+import { DEMO_REMINDERS, DEMO_TRIPS, DEMO_OVERSPEED } from '../../../../../lib/seed';
+
+export const dynamic = 'force-dynamic';
+
+const fmtTon = (n: number) => n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ton';
+
+function historyFrom(rows: { created_at: string; type: string; message: string }[]): ViolationHistoryItem[] {
+  return rows.map((r) => ({
+    tanggal: String(r.created_at).slice(0, 10),
+    jenis: r.type,
+    ringkasan: r.message,
+  }));
+}
+
+export async function GET(_req: Request, ctx: { params: { id: string } }) {
+  const id = ctx.params.id;
+  const admin = getSupabaseAdmin();
+
+  let data: ViolationPdfData | null = null;
+  let letterNo = '';
+
+  if (!admin) {
+    // ---------- Mode demo: data contoh ----------
+    const rem: any = DEMO_REMINDERS.find((r: any) => r.id === id);
+    if (!rem) return NextResponse.json({ error: `Reminder ${id} tidak ditemukan (mode demo).` }, { status: 404 });
+    const trip: any = DEMO_TRIPS.find((t: any) => t.surat_jalan && rem.message.includes(t.surat_jalan)) ?? DEMO_TRIPS[0];
+    const os: any = rem.type === 'OVERSPEED' ? DEMO_OVERSPEED[0] : null;
+    letterNo = letterNoFor(rem.type, rem.created_at, rem.id);
+    const history: ViolationHistoryItem[] = [];
+    data = {
+      nomor_surat: letterNo,
+      tanggal_terbit: new Date().toISOString().slice(0, 10),
+      driver: rem.driver ?? 'BELUM DIKONFIRMASI',
+      dt_code: rem.dt_code,
+      vendor: rem.vendor,
+      surat_jalan: trip?.surat_jalan ?? '—',
+      no_surat_timbangan: trip?.no_surat_timbangan ?? null,
+      seam: trip?.seam ?? '—',
+      quality: trip?.quality ?? '—',
+      jenis: rem.type,
+      batas: rem.type === 'OVERWEIGHT' ? `${fmtTon(Number(trip?.dt_capacity_ton ?? 0))} (kapasitas DT)` : `${os?.limit_kmh ?? 40} km/jam`,
+      aktual: rem.type === 'OVERWEIGHT' ? fmtTon(Number(trip?.netto_ton ?? 0)) : `${os?.speed_kmh ?? 0} km/jam`,
+      selisih: rem.type === 'OVERWEIGHT'
+        ? `+${fmtTon(Math.max(0, Number(trip?.netto_ton ?? 0) - Number(trip?.dt_capacity_ton ?? 0)))}`
+        : `+${Math.max(0, Number(os?.speed_kmh ?? 0) - Number(os?.limit_kmh ?? 0))} km/jam`,
+      zona: os?.zone ?? 'Jetty (area timbang)',
+      lokasi_detail: os?.location ?? `Jembatan Timbang ${trip?.tempat_timbang ?? 'WB1'} — Jetty`,
+      koordinat: null,
+      koridor_km: null,
+      waktu_kejadian: rem.created_at,
+      tempat_timbang: trip?.tempat_timbang ?? null,
+      admin_timbangan: trip?.weighed_by_name ?? null,
+      riwayat: history,
+      jumlah_pelanggaran_sebelumnya: 0,
+    };
+  } else {
+    // ---------- Mode Supabase ----------
+    const { data: rem, error } = await admin.from('reminders').select('*').eq('id', id).single();
+    if (error || !rem) return NextResponse.json({ error: `Reminder ${id} tidak ditemukan.` }, { status: 404 });
+
+    letterNo = letterNoFor(rem.type, rem.created_at, rem.id);
+
+    // Data ritase + timbangan terkait
+    let trip: any = null; let wb: any = null;
+    if (rem.trip_id) {
+      const t = await admin.from('trips')
+        .select('surat_jalan,trip_date,master_dt(code,capacity_ton),master_seams(code),master_qualities(code),master_vendors(name),weighbridge(no_surat_timbangan,bruto_ton,tara_ton,netto_ton,tempat_timbang,weighed_at,weighed_by_name)')
+        .eq('id', rem.trip_id).single();
+      trip = t.data ?? null;
+      wb = Array.isArray(trip?.weighbridge) ? trip.weighbridge[0] : trip?.weighbridge;
+    }
+    // Event overspeed terkait (bila jenis OVERSPEED): cari event terbaru untuk DT ini
+    let os: any = null;
+    if (rem.type === 'OVERSPEED') {
+      const o = await admin.from('overspeed_events').select('*')
+        .eq('dt_code', rem.dt_code).order('created_at', { ascending: false }).limit(1);
+      os = o.data?.[0] ?? null;
+    }
+    // Riwayat pelanggaran driver yang sama (selain reminder ini)
+    const hist: any[] = [];
+    const h1 = await admin.from('reminders').select('created_at,type,message')
+      .eq('driver_name', rem.driver_name).neq('id', id).order('created_at', { ascending: false }).limit(10);
+    hist.push(...(h1.data ?? []));
+    const h2 = await admin.from('overspeed_events').select('created_at,speed_kmh,limit_kmh,zone')
+      .eq('dt_code', rem.dt_code).order('created_at', { ascending: false }).limit(5);
+    for (const e of h2.data ?? []) {
+      hist.push({ created_at: e.created_at, type: 'OVERSPEED', message: `${e.speed_kmh} km/jam di zona ${e.zone} (batas ${e.limit_kmh} km/jam)` });
+    }
+    hist.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+
+    const capacity = Number(trip?.master_dt?.capacity_ton ?? 0);
+    const netto = Number(wb?.netto_ton ?? 0);
+    const speed = Number(os?.speed_kmh ?? 0);
+    const limit = Number(os?.limit_kmh ?? 0);
+    data = {
+      nomor_surat: letterNo,
+      tanggal_terbit: new Date().toISOString().slice(0, 10),
+      driver: rem.driver_name ?? 'BELUM DIKONFIRMASI',
+      dt_code: rem.dt_code,
+      vendor: rem.vendor_name ?? trip?.master_vendors?.name ?? '—',
+      surat_jalan: trip?.surat_jalan ?? '—',
+      no_surat_timbangan: wb?.no_surat_timbangan ?? null,
+      seam: trip?.master_seams?.code ?? '—',
+      quality: trip?.master_qualities?.code ?? '—',
+      jenis: rem.type,
+      batas: rem.type === 'OVERWEIGHT' ? `${fmtTon(capacity)} (kapasitas DT)` : `${limit} km/jam`,
+      aktual: rem.type === 'OVERWEIGHT' ? fmtTon(netto) : `${speed} km/jam`,
+      selisih: rem.type === 'OVERWEIGHT' ? `+${fmtTon(Math.max(0, netto - capacity))}` : `+${Math.max(0, speed - limit)} km/jam`,
+      zona: os?.zone ?? (rem.type === 'OVERWEIGHT' ? 'Jetty (area timbang)' : '—'),
+      lokasi_detail: os?.location ?? `Jembatan Timbang ${wb?.tempat_timbang ?? 'WB1'} — Jetty`,
+      koordinat: os?.location ?? null, // format "lat -1,12345, lng 114,54321" dari GPS (titik desimal standar koordinat)
+      koridor_km: null,
+      waktu_kejadian: os?.created_at ?? wb?.weighed_at ?? rem.created_at,
+      tempat_timbang: wb?.tempat_timbang ?? null,
+      admin_timbangan: wb?.weighed_by_name ?? null,
+      riwayat: historyFrom(hist),
+      jumlah_pelanggaran_sebelumnya: hist.length,
+    };
+
+    // Catat penerbitan PDF (satu surat per reminder; abaikan bila sudah tercatat)
+    await admin.from('violation_letters').upsert(
+      { reminder_id: id, letter_no: letterNo },
+      { onConflict: 'reminder_id' },
+    );
+  }
+
+  if (!data) return NextResponse.json({ error: 'Gagal menyusun data surat.' }, { status: 500 });
+  const buf = await buildViolationPdfBuffer(data);
+  const fname = `Surat-Peringatan-${data.jenis}-${data.dt_code}-${data.tanggal_terbit}.pdf`;
+  return new Response(buf as unknown as BodyInit, {
+    headers: {
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${fname}"`,
+      'X-Letter-No': letterNo,
+    },
+  });
+}
