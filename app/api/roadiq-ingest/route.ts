@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin, isSupabaseConfigured } from '../../../lib/supabase';
+import { secretsEqual } from '../../../lib/secret-compare';
 
 // Endpoint ingest ROADIQ (APK ROADIQ kirim lokasi + analisis segmen jalan).
 // POST /api/roadiq-ingest
@@ -11,6 +12,22 @@ export const dynamic = 'force-dynamic';
 // Batas ukuran batch per request (tolak lebih dari ini dengan 400).
 const MAX_SAMPLES = 2000;
 const MAX_SEGMENTS = 500;
+// Batas ukuran BODY request (3c): 2 MB. Diperiksa SEBELUM req.json() dari
+// header Content-Length (bila ada) dan dari panjang byte body yang dibaca.
+// Tanpa ini, satu request JSON raksasa bisa membuat server OOM sebelum
+// validasi batch sempat jalan. Angka 2 MB: batch maksimum yang sah
+// (2.000 samples + 500 segmen dengan polyline wajar) hanya ~300–500 KB,
+// jadi 2 MB memberi ruang 4x lipat untuk trip panjang tanpa mengizinkan
+// JSONB bloat. Lebih besar dari itu -> 413, APK harus pecah jadi beberapa
+// request (ROADIQ sudah mengirim per 30 menit, batch kecil).
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+// Batas titik per polyline segmen (3c): 1.000 titik. Satu segmen ROADIQ
+// ~20–100 m; pada 1 Hz dan 40 km/jam itu ~9 titik per 100 m — 1.000 titik
+// mencakup segmen sampai ~11 km, jauh di atas trip Pit–Jetty yang wajar,
+// tapi mencegah satu segmen membawa puluhan ribu titik ke kolom JSONB
+// geometry. Lebih dari itu -> 400, APK harus menyederhanakan polyline
+// (mis. Douglas-Peucker) atau memecah segmen.
+const MAX_POLYLINE_POINTS = 1000;
 // Ukuran batch insert ke Supabase (sekali insert jangan terlalu besar).
 const INSERT_BATCH = 500;
 
@@ -108,7 +125,11 @@ export async function POST(req: Request) {
     );
   }
   const providedKey = req.headers.get('x-roadiq-key');
-  if (!providedKey || providedKey !== expectedKey) {
+  // Perbandingan dalam waktu konstan (3a): JANGAN `providedKey !== expectedKey`
+  // — timing attack membocorkan awalan key. secretsEqual meng-hash kedua
+  // sisi dengan SHA-256 dulu (panjang selalu sama), lalu membandingkan
+  // digest tanpa early-exit; key dengan panjang berbeda tidak crash.
+  if (!providedKey || !(await secretsEqual(providedKey, expectedKey))) {
     return NextResponse.json(
       { ok: false, message: 'X-ROADIQ-KEY salah atau tidak ada' },
       { status: 401 },
@@ -127,10 +148,31 @@ export async function POST(req: Request) {
     );
   }
 
-  // ---------- 2. Parse body ----------
+  // ---------- 2. Parse body (dengan batas ukuran 3c) ----------
+  // Tolak cepat dari Content-Length bila ada — tanpa membaca body sama sekali.
+  const contentLength = req.headers.get('content-length');
+  if (contentLength !== null) {
+    const n = Number(contentLength);
+    if (Number.isFinite(n) && n > MAX_BODY_BYTES) {
+      return NextResponse.json(
+        { ok: false, message: `Body request melebihi batas ${MAX_BODY_BYTES / (1024 * 1024)} MB — pecah menjadi beberapa request yang lebih kecil` },
+        { status: 413 },
+      );
+    }
+  }
   let body: unknown;
   try {
-    body = await req.json();
+    // Baca sebagai teks dulu supaya panjang byte bisa diperiksa BILA header
+    // Content-Length tidak dikirim (chunked): req.json() tidak memberi
+    // kesempatan memeriksa ukuran sebelum seluruh body diparse.
+    const text = await req.text();
+    if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) {
+      return NextResponse.json(
+        { ok: false, message: `Body request melebihi batas ${MAX_BODY_BYTES / (1024 * 1024)} MB — pecah menjadi beberapa request yang lebih kecil` },
+        { status: 413 },
+      );
+    }
+    body = JSON.parse(text);
   } catch {
     return NextResponse.json(
       { ok: false, message: 'Body bukan JSON yang valid' },
@@ -354,6 +396,15 @@ export async function POST(req: Request) {
       if (!Array.isArray(g.polyline)) {
         return NextResponse.json(
           { ok: false, message: `segments[${i}].polyline harus berupa array bila diisi` },
+          { status: 400 },
+        );
+      }
+      // Batas titik per polyline (3c): cegah JSONB bloat dari satu segmen
+      // yang membawa puluhan ribu titik. 1.000 titik sudah jauh di atas
+      // segmen Pit–Jetty yang wajar (~20–100 m).
+      if ((g.polyline as unknown[]).length > MAX_POLYLINE_POINTS) {
+        return NextResponse.json(
+          { ok: false, message: `segments[${i}].polyline melebihi batas ${MAX_POLYLINE_POINTS} titik — sederhanakan polyline (mis. Douglas-Peucker) atau pecah segmen` },
           { status: 400 },
         );
       }

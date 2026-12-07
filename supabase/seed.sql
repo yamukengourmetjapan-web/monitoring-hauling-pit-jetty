@@ -192,7 +192,13 @@ insert into public.overspeed_events (dt_code, driver_name, vendor_name, zone, sp
 select 'DT026','BELUM DIKONFIRMASI','PT.BPH','Haul bermuatan',47,40,14,'Segmen 12 (koridor Pit-Jetty)'
 where not exists (select 1 from public.overspeed_events where dt_code = 'DT026' and zone = 'Haul bermuatan' and speed_kmh = 47 and duration_s = 14 and location = 'Segmen 12 (koridor Pit-Jetty)');
 
-insert into public.reminders (type, dt_code, driver_name, vendor_name, message, status)
+-- Reminder OVERSPEED contoh — DITautkan ke event contoh di atas via
+-- reminders.overspeed_event_id (skema migrasi 003) supaya PDF suratnya
+-- memakai angka event yang benar, bukan '—'. Subselect mencari event
+-- contoh itu (bila seed dijalankan sebelum 003, kolom belum ada dan
+-- seed gagal di baris ini — jalankan 003 dulu, atau seed tanpa baris ini).
+insert into public.reminders (type, dt_code, driver_name, vendor_name, message, status, overspeed_event_id)
 select 'OVERSPEED', 'DT026','BELUM DIKONFIRMASI','PT.BPH',
-  'REMINDER OVERSPEED — DT026 (PT.BPH), driver belum dikonfirmasi: 47 km/jam di zona Haul bermuatan (batas 40 km/jam) selama 14 detik, Segmen 12 koridor Pit-Jetty, 26 Agt 2026 06:20 WIB. Mohon patuhi batas kecepatan.', 'BARU'
+  'REMINDER OVERSPEED — DT026 (PT.BPH), driver belum dikonfirmasi: 47 km/jam di zona Haul bermuatan (batas 40 km/jam) selama 14 detik, Segmen 12 koridor Pit-Jetty, 26 Agt 2026 06:20 WIB. Mohon patuhi batas kecepatan.', 'BARU',
+  (select id from public.overspeed_events where dt_code = 'DT026' and zone = 'Haul bermuatan' and speed_kmh = 47 and duration_s = 14 and location = 'Segmen 12 (koridor Pit-Jetty)' limit 1)
 where not exists (select 1 from public.reminders where type = 'OVERSPEED' and dt_code = 'DT026' and message = 'REMINDER OVERSPEED — DT026 (PT.BPH), driver belum dikonfirmasi: 47 km/jam di zona Haul bermuatan (batas 40 km/jam) selama 14 detik, Segmen 12 koridor Pit-Jetty, 26 Agt 2026 06:20 WIB. Mohon patuhi batas kecepatan.');

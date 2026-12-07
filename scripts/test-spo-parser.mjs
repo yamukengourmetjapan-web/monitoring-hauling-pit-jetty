@@ -50,6 +50,40 @@ assert(byDate.get('2026-12-05') === 1277.19, '05 Des 2026 = 1.277,19 ton');
 assert(byDate.get('2026-12-08') === 1229.33, '08 Des 2026 = 1.229,33 ton');
 assert(byDate.get('2026-12-25') === 0, '25 Des 2026 = 0 ton');
 console.log('\nSemua asersi lolos. Total periode:', total.toLocaleString('id-ID', { minimumFractionDigits: 2 }), 'ton');
+
+// ---- Uji tambahan (ronde 5, item 2b): sel tanggal berformat Excel ----
+// app/target/page.tsx membaca workbook dengan XLSX.read(..., { cellDates: true }),
+// sehingga sel tanggal berformat Excel menjadi objek Date (bukan serial
+// number). Parser harus tetap membaca baris tanggal itu — dulu isSerial()
+// hanya menerima number sehingga baris tanggal tidak ditemukan sama sekali.
+// Bangun workbook sintetis: baris tanggal berisi 10 objek Date, baris
+// total "LS Product" berisi target; tulis -> baca ulang dengan cellDates:
+// true (jalur yang sama dengan halaman Impor Target), lalu parse.
+{
+  const dates = [];
+  for (let d = 0; d < 10; d++) dates.push(new Date(2026, 10, 26 + d)); // 26 Nov .. 5 Des 2026
+  const aoa = [
+    ['PT.LHL — Plan Hauling Test'],
+    ['', '', '', '', '', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    ['', '', '', '', '', ...dates],
+    ['', '', '', 'PLAN'],
+    ['', '', '', 'B27', '', 500, 0, 500, 500, 500, 500, 500, 500, 500, 500],
+    ['', '', '', 'LS Product', '', 1000, 0, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000],
+  ];
+  const wb2 = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb2, XLSX.utils.aoa_to_sheet(aoa), 'Plan Hauling Test');
+  const buf = XLSX.write(wb2, { type: 'buffer', bookType: 'xlsx' });
+  const wbRead = XLSX.read(buf, { type: 'buffer', cellDates: true });
+  const res2 = parseSpoWorkbook(wbRead);
+  console.log('\n[sel tanggal Date] Sheet:', res2.sheet, '| Pesan:', res2.message);
+  const byDate2 = new Map(res2.rows.map((r) => [r.tanggal, r.target_ton]));
+  assert(res2.ok, 'parser berhasil dengan sel tanggal Date (cellDates: true)');
+  assert(res2.rows.length === 10, `10 tanggal terbaca dari sel Date (dapat ${res2.rows.length})`);
+  assert(byDate2.get('2026-11-26') === 1000, '26 Nov 2026 = 1.000 ton (sel Date)');
+  assert(byDate2.get('2026-11-27') === 0, '27 Nov 2026 = 0 ton (sel Date, hari tanpa target)');
+  assert(byDate2.get('2026-12-05') === 1000, '05 Des 2026 = 1.000 ton (sel Date)');
+  console.log('OK: sel tanggal berformat Date terbaca dengan benar.');
+}
 } catch (e) {
   console.error(e.message);
   process.exitCode = 1;

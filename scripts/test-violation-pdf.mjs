@@ -84,8 +84,22 @@ for (const s of samples) {
   if (s.jenis === 'OVERSPEED') {
     check(txt, 'lat -1,12345', 'koordinat GPS');
     check(txt, 'pelanggaran sebelumnya', 'riwayat pelanggaran');
+    // (4a) Riwayat per UNIT DT, bukan per driver — judul + kalimat memakai DT.
+    check(txt, 'Riwayat Pelanggaran DT DT026', 'judul riwayat per-DT (bukan "Riwayat Pelanggaran Driver")');
+    check(txt, 'Unit DT DT026 ini tercatat', 'kalimat riwayat per-DT');
+  } else {
+    check(txt, 'Riwayat Pelanggaran DT DT026', 'judul riwayat per-DT (OVERWEIGHT)');
   }
 }
+
+// (4a) letterNoFor memakai WIB: 2026-08-31 17:30 UTC = 2026-09-01 00:30 WIB,
+// jadi bulan surat harus 09 (server UTC mentah akan salah memberi 08).
+const wibNo = letterNoFor('OVERSPEED', '2026-08-31T17:30:00Z', 'rem-seed-1');
+if (!wibNo.startsWith('SP-OVERSPEED-LHL/2026/09/')) throw new Error(`GAGAL: letterNoFor WIB — dapat ${wibNo}, harus bulan 09`);
+console.log('OK: letterNoFor memakai WIB (2026-08-31 17:30 UTC -> 2026/09):', wibNo);
+const wibNo2 = letterNoFor('OVERWEIGHT', '2026-08-26T07:30:00+07:00', 'rem-seed-1');
+if (!wibNo2.startsWith('SP-OVERWEIGHT-LHL/2026/08/')) throw new Error(`GAGAL: letterNoFor WIB (kasus normal) — dapat ${wibNo2}`);
+console.log('OK: letterNoFor kasus normal tetap benar:', wibNo2);
 console.log('\nSemua pemeriksaan PDF lolos.');
 } catch (e) {
   console.error(e.message);

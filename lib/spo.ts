@@ -66,6 +66,27 @@ function isSerial(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= 20000 && v <= 80000;
 }
 
+/** YYYY-MM-DD dari KOMPONEN LOKAL Date (bukan toISOString/UTC).
+ *  XLSX.read(..., { cellDates: true }) mengubah sel tanggal berformat Excel
+ *  menjadi objek Date jam lokal — toISOString() di browser WIB memundurkan
+ *  tanggal 1 hari (00:00 WIB = 17:00 UTC kemarin). Sama seperti
+ *  dateToLocalISO() di app/target/page.tsx. */
+function dateToLocalISO(d: Date): string | null {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/** Satu sel baris tanggal -> ISO yyyy-mm-dd, baik berupa serial Excel
+ *  (number) maupun objek Date (sel berformat tanggal + cellDates: true). */
+function dateCellToISO(v: unknown): string | null {
+  if (isSerial(v)) return excelSerialToISO(v);
+  if (v instanceof Date) return dateToLocalISO(v);
+  return null;
+}
+
 function cellText(v: unknown): string {
   return String(v ?? '').trim();
 }
@@ -82,17 +103,17 @@ function cellNumber(v: unknown): number | null {
 
 /**
  * Cari baris tanggal: baris (di 10 baris pertama) yang berisi >=10 sel
- * serial Excel berurutan. Kembalikan { rowIndex, dates: Map<colIndex, iso> }.
+ * tanggal — serial Excel (number) ATAU objek Date (sel berformat tanggal
+ * bila workbook dibaca dengan cellDates: true, lihat app/target/page.tsx).
+ * Kembalikan { rowIndex, dates: Map<colIndex, iso> }.
  */
 function findDateRow(aoa: unknown[][]): { rowIndex: number; dates: Map<number, string> } | null {
   for (let i = 0; i < Math.min(aoa.length, 10); i++) {
     const row = aoa[i] ?? [];
     const dates = new Map<number, string>();
     for (let c = 0; c < row.length; c++) {
-      if (isSerial(row[c])) {
-        const iso = excelSerialToISO(row[c] as number);
-        if (iso) dates.set(c, iso);
-      }
+      const iso = dateCellToISO(row[c]);
+      if (iso) dates.set(c, iso);
     }
     if (dates.size >= 10) return { rowIndex: i, dates };
   }
@@ -117,7 +138,7 @@ export function parseSpoSheet(aoa: unknown[][]): SpoParseResult {
   };
   const dateRow = findDateRow(aoa);
   if (!dateRow) {
-    return { ...empty, message: 'Baris tanggal (serial Excel) tidak ditemukan di 10 baris pertama sheet ini.' };
+    return { ...empty, message: 'Baris tanggal (serial Excel atau sel tanggal) tidak ditemukan di 10 baris pertama sheet ini.' };
   }
   const dateCols = Array.from(dateRow.dates.entries()).sort((a, b) => a[0] - b[0]);
   const planEnd = findAktualStart(aoa, dateRow.rowIndex + 1);

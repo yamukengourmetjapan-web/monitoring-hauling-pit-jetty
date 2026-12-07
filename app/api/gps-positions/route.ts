@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin, getRequestUser, isSupabaseConfigured } from '../../../lib/supabase';
 import { todayWIBISO } from '../../../lib/constants';
+import { isValidDateISO } from '../../../lib/validation';
 
 // Posisi terakhir tiap DT + jejak rute hari ini.
 // GET /api/gps-positions            -> posisi terakhir per IMEI/DT
@@ -21,6 +22,18 @@ export async function GET(req: Request) {
 
   if (!isSupabaseConfigured || !admin) {
     return NextResponse.json({ configured: false, status: 'not_configured', message: 'GPS belum terhubung: Supabase / GPS_API_KEY belum dikonfigurasi. Tidak ada posisi yang ditampilkan (tidak mengarang).', positions: [], route: [] });
+  }
+
+  // Validasi format tanggal SEBELUM auth dan SEBELUM dipakai membangun
+  // jendela query: 'invalid' dulu lolos jadi NaN-NaN-NaN lalu error 500
+  // dari DB. Hanya tanggal yang eksplisit dikirim yang divalidasi;
+  // default todayWIBISO() selalu valid. Berlaku untuk
+  // ?imei=...&date=... maupun tanpa imei (parameter date tetap dibaca
+  // konsisten). Diletakkan sebelum cek login supaya date=invalid selalu
+  // dijawab 400 (bukan 401), dan tidak bergantung pada sesi.
+  const dateParam = url.searchParams.get('date');
+  if (dateParam !== null && !isValidDateISO(dateParam)) {
+    return NextResponse.json({ configured: true, status: 'error', message: `Parameter date tidak valid: "${dateParam}". Pakai format YYYY-MM-DD dengan tanggal kalender yang benar, mis. 2026-12-07.`, positions: [], route: [] }, { status: 400 });
   }
 
   const user = await getRequestUser(req);

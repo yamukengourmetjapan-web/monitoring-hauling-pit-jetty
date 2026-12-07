@@ -84,6 +84,16 @@ export default function TargetImportPage() {
     setMsg(''); setRows([]); setSkipped([]); setSpoInfo(null);
     if (!f) return;
     setFileName(f.name);
+    // Validasi file SEBELUM parse (3e): xlsx 0.18.5 punya kerentanan parsing
+    // (Prototype Pollution / ReDoS) pada file Excel tidak tepercaya — file
+    // SPO di sini HANYA boleh diunggah Admin Pengawas (tombol & input
+    // disabled bila bukan admin, dan policy RLS "daily_targets write admin"
+    // menolak simpan dari peran lain), tapi parse-nya tetap jalan di
+    // browser pengawas, jadi file jahat tetap harus ditolak sebelum dibaca:
+    // ekstensi .xlsx/.xls saja dan ukuran maks 15 MB (file SPO asli
+    // ~9,5 MB; di atas itu bukan file SPO yang wajar).
+    if (!/\.xlsx?$/i.test(f.name)) { setMsg('File harus berekstensi .xlsx atau .xls.'); return; }
+    if (f.size > 15 * 1024 * 1024) { setMsg(`File terlalu besar (${(f.size / (1024 * 1024)).toFixed(1)} MB) — maks 15 MB. File SPO asli ~9,5 MB.`); return; }
     try {
       const buf = await f.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array', cellDates: true });

@@ -29,7 +29,7 @@ export default function Nav() {
         {LINKS.map((l) => (
           <Link key={l.href} href={l.href} className={path === l.href ? 'active' : ''}>{l.label}</Link>
         ))}
-        {!configured && <Link href="/login">Login</Link>}
+        {(!configured || !email) && <Link href="/login">Login</Link>}
         {configured && email && <a href="#" onClick={(e) => { e.preventDefault(); void signOut(); }}>Keluar ({email})</a>}
       </nav>
       <div style={{ fontSize: 12, color: '#94a3b8' }}>

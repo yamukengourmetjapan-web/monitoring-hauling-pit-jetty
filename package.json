@@ -2,13 +2,13 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",
     "leaflet": "^1.9.4",
-    "next": "14.2.5",
+    "next": "14.2.35",
     "pdfkit": "^0.21.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "xlsx": "^0.18.5"
   },
-  "description": "Monitoring Hauling Pit -> Jetty PT Lautan Hutan Lestari \u2014 realtime, checker + timbangan + HSE + GPS gpsserver.id",
+  "description": "Monitoring Hauling Pit -> Jetty PT Lautan Hutan Lestari — realtime, checker + timbangan + HSE + GPS gpsserver.id",
   "devDependencies": {
     "@types/leaflet": "^1.9.12",
     "@types/node": "^20.14.0",
@@ -29,8 +29,12 @@
     "start": "next start",
     "test:spo": "node scripts/test-spo-parser.mjs",
     "test:pdf": "node scripts/test-violation-pdf.mjs",
-    "test": "node scripts/test-spo-parser.mjs && node scripts/test-violation-pdf.mjs && node scripts/test-eom-tz.mjs && node scripts/test-segment-errors.mjs",
+    "test": "node scripts/test-spo-parser.mjs && node scripts/test-violation-pdf.mjs && node scripts/test-eom-tz.mjs && node scripts/test-segment-errors.mjs && node scripts/test-date-validation.mjs && node scripts/test-day-progress.mjs && node scripts/test-trip-helpers.mjs && node scripts/test-secret-compare.mjs",
     "test:eom": "node scripts/test-eom-tz.mjs",
+    "test:date": "node scripts/test-date-validation.mjs",
+    "test:day": "node scripts/test-day-progress.mjs",
+    "test:helpers": "node scripts/test-trip-helpers.mjs",
+    "test:secret": "node scripts/test-secret-compare.mjs",
     "test:segerr": "node scripts/test-segment-errors.mjs"
   },
   "version": "1.0.0"

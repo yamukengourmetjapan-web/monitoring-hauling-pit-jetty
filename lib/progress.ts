@@ -17,10 +17,27 @@ export interface DayProgress {
   date: string;
   targetTon: number;
   totalActualTon: number;
+  /** NETTO yang ditimbang di luar jam kerja (18:00–05:59 WIB) — tetap
+   *  dihitung ke totalActualTon dan progres kumulatif (2d), bukan hilang. */
+  offHoursTon: number;
   rows: HourRow[];
   /** Baris jam yang sedang berjalan / terakhir ada data. */
   current: HourRow | null;
   onTrack: boolean;
+}
+
+/** Total NETTO (ton) ritase CLOSE pada satu tanggal — dipakai KPI harian
+ *  dashboard (2c): persentase terhadap target harian dihitung dari tonase
+ *  hari yang ditampilkan saja, BUKAN total semua tanggal. */
+export function dayTon(
+  closedTrips: { tanggal: string; netto_ton?: number | null }[],
+  date: string,
+): number {
+  let sum = 0;
+  for (const t of closedTrips) {
+    if (t.tanggal === date) sum += t.netto_ton ?? 0;
+  }
+  return Math.round(sum * 100) / 100;
 }
 
 /** Jam WIB dari string ISO / timestamptz. */
@@ -36,6 +53,11 @@ export function computeDayProgress(
   endHour = WORK_END_HOUR,
 ): DayProgress {
   const perHour = new Map<number, number>();
+  // Tonase yang ditimbang di LUAR jam kerja (Shift 2: 18:00–05:59 WIB) —
+  // dulu HILANG dari totalActualTon karena loop baris hanya mencakup
+  // work_start_hour..work_end_hour. Sekarang tetap dihitung: masuk ke
+  // totalActualTon dan ke kumulatif baris jam kerja terakhir (2d).
+  let offHoursTon = 0;
   for (const t of closedTrips) {
     if (t.tanggal !== date) continue;
     const ton = (t.netto_ton ?? 0);
@@ -45,8 +67,10 @@ export function computeDayProgress(
     if (t.weighed_at) h = hourWIB(t.weighed_at);
     else if (t.jam_keluar && /^\d{2}:\d{2}$/.test(t.jam_keluar)) h = Number(t.jam_keluar.slice(0, 2));
     if (h == null) continue;
+    if (h < startHour || h >= endHour) { offHoursTon += ton; continue; }
     perHour.set(h, (perHour.get(h) ?? 0) + ton);
   }
+  offHoursTon = Math.round(offHoursTon * 100) / 100;
   const totalHours = Math.max(1, endHour - startHour);
   const perHourTarget = targetTon / totalHours;
   const rows: HourRow[] = [];
@@ -65,6 +89,17 @@ export function computeDayProgress(
       status: hourTon === 0 && cum === 0 && h > startHour ? 'BELUM MULAI' : diff >= 0 ? 'ON-TRACK' : 'TERTINGGAL',
     });
   }
+  // Tonase di luar jam kerja dilipat ke baris jam kerja TERAKHIR supaya
+  // kumulatif akhir hari = total hari itu (bukan hanya jam 06:00–18:00).
+  // Baris-baris sebelumnya tidak berubah — tonase luar jam kerja tidak
+  // dikarang masuk ke jam tertentu.
+  if (offHoursTon > 0 && rows.length > 0) {
+    const last = rows[rows.length - 1];
+    last.actualHourTon = Math.round((last.actualHourTon + offHoursTon) * 100) / 100;
+    last.actualCumTon = Math.round((last.actualCumTon + offHoursTon) * 100) / 100;
+    last.diffTon = Math.round((last.actualCumTon - last.targetCumTon) * 100) / 100;
+    last.status = last.diffTon >= 0 ? 'ON-TRACK' : 'TERTINGGAL';
+  }
   // "Jam ini": jam terakhir yang sudah ada timbangan; kalau hari ini, jam sekarang (WIB).
   const nowHour = hourWIB(new Date().toISOString());
   const isToday = date === new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
@@ -75,7 +110,8 @@ export function computeDayProgress(
   const current = rows.find((r) => r.hour === currentHour) ?? rows[rows.length - 1] ?? null;
   return {
     date, targetTon,
-    totalActualTon: Math.round(cum * 100) / 100,
+    totalActualTon: Math.round((cum + offHoursTon) * 100) / 100,
+    offHoursTon,
     rows, current,
     onTrack: current ? current.diffTon >= 0 : true,
   };

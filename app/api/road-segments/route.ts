@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getSupabaseAdmin, getRequestUser, isCronOrAdmin, isSupabaseConfigured } from '../../../lib/supabase';
+import { getSupabaseAdmin, getRequestUser, checkCronOrAdmin, isSupabaseConfigured } from '../../../lib/supabase';
 import { haversineM } from '../../../lib/gps';
 import { classifySegmentUpsertError } from '../../../lib/segment-errors';
 
@@ -104,7 +104,7 @@ export async function GET(req: Request) {
 
 // POST /api/road-segments — hitung agregat GPS lalu upsert ke road_segments.
 // Pengganti tulis-di-GET yang lama. Auth: ADMIN PENGAWAS atau Bearer
-// <CRON_SECRET> (isCronOrAdmin) — PM/checker hanya boleh membaca.
+// <CRON_SECRET> (checkCronOrAdmin) — PM/checker hanya boleh membaca.
 // Key space GPS: segment_key = "gps:<segment_no>" (unik per segmen 100 m),
 // terpisah dari key ROADIQ "$tripId:segment:$index" — upsert memakai
 // onConflict 'segment_key' (migrasi 002/003), bukan segment_no.
@@ -113,8 +113,11 @@ export async function POST(req: Request) {
   if (!isSupabaseConfigured || !admin) {
     return NextResponse.json({ configured: false, status: 'not_configured', message: 'GPS belum terhubung — segmen jalan kosong sampai GPS terhubung.', segments: [] });
   }
-  if (!(await isCronOrAdmin(req))) {
-    return NextResponse.json({ configured: true, status: 'unauthorized', message: 'Tidak diizinkan: POST /api/road-segments hanya untuk Admin Pengawas atau Bearer <CRON_SECRET>. PM/checker hanya boleh membaca segmen.', segments: [] }, { status: 401 });
+  // 401 = belum login/tanpa sesi; 403 = sudah login tapi perannya bukan
+  // admin_pengawas (pm/checker hanya boleh membaca segmen).
+  const auth = await checkCronOrAdmin(req, 'POST /api/road-segments');
+  if (!auth.allowed) {
+    return NextResponse.json({ configured: true, status: auth.status === 401 ? 'unauthorized' : 'forbidden', message: auth.message, segments: [] }, { status: auth.status });
   }
   const { data: settings } = await admin.from('settings').select('pit_lat,pit_lng').eq('id', 1).single();
   if (!settings?.pit_lat || !settings?.pit_lng) {

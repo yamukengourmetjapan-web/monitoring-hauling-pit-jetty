@@ -42,7 +42,14 @@ dashboard produksi realtime, reminder overweight/overspeed, Peta Live GPS, segme
      1. `supabase/schema.sql` — skema dasar. Sudah memuat 5 kolom skor ROADIQ di `road_segments` (priority_score, median_anomaly_score, observation_count, confidence, geometry) + `segment_key` + index non-partial, jadi deploy baru dari file ini saja sudah lengkap.
      2. `supabase/migrations/002_roadiq_segments.sql` — kolom ROADIQ + index segment_key (partial). Idempotent (`if not exists`): untuk DB lama yang dibuat dari schema.sql lama, migrasi ini yang menambahkan kolomnya; untuk DB baru (schema.sql sudah berisi kolomnya) migrasi ini tidak mengubah apa-apa.
      3. `supabase/migrations/003_fix_grants_rls.sql` — GRANT + RLS + index segment_key non-partial + kolom `reminders.overspeed_event_id`. Idempotent; WAJIB dijalankan setelah 002.
-     - Sampai 002/003 diterapkan, endpoint tetap jalan dengan degrade gracefully (segmen tidak tersimpan, agregat tetap dihitung; lihat `segments_note` di respons API) — jangan klaim migrasi sudah diterapkan bila belum dijalankan manual di SQL Editor.
+     4. `supabase/migrations/004_security_hardening.sql` — hardening keamanan (WAJIB dijalankan setelah 003, manual di SQL Editor — file ini BELUM diterapkan, jangan klaim sudah):
+        - policy `profiles insert self` dipaksa `role = 'pm'` (menutup self-escalation ke `admin_pengawas`);
+        - trigger `trg_restrict_reminder_update`: non-admin hanya boleh mengubah `status` (+ `updated_at`) reminder — isi reminder (message, dt_code, driver, vendor, type, overspeed_event_id) hanya admin;
+        - `my_role()` jadi `SECURITY DEFINER SET search_path = public` (memutus rekursi RLS 42P17);
+        - unique index `(imei, recorded_at)` di `gps_positions` (migrasi membersihkan duplikat lama dulu sebelum membuat index).
+        - Perubahan cara tulis policy (blok `DO $$ ... EXCEPTION ...` dipecah jadi `DROP POLICY IF EXISTS` + `CREATE POLICY` per policy) hanya ada di `schema.sql` — tidak ada DDL-nya di 004 karena itu bukan perubahan state DB.
+        - Verifikasi setelah Run ada di akhir file 004 (4 query, semuanya harus `ok = true`).
+     - Sampai 002/003/004 diterapkan, endpoint tetap jalan dengan degrade gracefully (segmen tidak tersimpan, agregat tetap dihitung; lihat `segments_note` di respons API) — jangan klaim migrasi sudah diterapkan bila belum dijalankan manual di SQL Editor.
 4. Masih di SQL Editor → **New query** → salin seluruh `supabase/seed.sql` → **Run**.
    - Ini mengisi master data: vendor PT.BPH/PT.BBP/PT.MAS/PT.LHL, excavator CEK-67 (PC 300) & CEK-62 (PC 200), 27 seam + 4 quality + **40 kombinasi seam+quality yang valid** (dari AKTUAL SAMPLING), driver, DT, dan **5 ritase CONTOH + 1 ritase OPEN** dari Daily 26 Agt 2026 (ditandai `is_seed = true`).
    - **Nomor Surat Jalan dijamin unik**: unique constraint + unique index + trigger normalisasi (trim + UPPERCASE). Duplikat ditolak di form, di server, dan di database — checker tidak bisa lolos dengan spasi/huruf kecil.
@@ -107,6 +114,15 @@ npm run build                # cek build lolos
    - `checker_timbangan` — Checker Jembatan Timbang (input timbangan + driver sesuai docket)
    - `pm` — PM, **view-only** (lihat dashboard & peta, tidak bisa input/ubah)
    - Peran di UI ditegakkan lewat RLS di database, bukan hanya di tampilan.
+
+### Aturan otorisasi pemicu tulis (`isCronOrAdmin` / `checkCronOrAdmin`, lib/supabase.ts)
+
+Endpoint pemicu tulis — GET /api/gps-poll dan POST /api/road-segments — hanya boleh dipicu oleh (a) cron resmi dengan `Authorization: Bearer <CRON_SECRET>`, atau (b) user login dengan peran `admin_pengawas`. Aturan bila peran user TIDAK terbaca (tidak ada baris `profiles` untuk user itu) adalah **fail-closed dengan satu pengecualian bootstrap**:
+- Bila tabel `profiles` **masih kosong sama sekali** (instalasi baru, belum ada admin sama sekali), user login diizinkan — supaya admin pertama tidak terblokir sebelum sempat membuat baris `profiles`-nya (langkah 2 di atas). Begitu baris pertama dibuat, pengecualian ini mati.
+- Bila `profiles` sudah berisi minimal 1 baris, user tanpa peran yang terbaca **ditolak** — akun login tanpa baris `profiles` tidak bisa lagi memicu tulis (dulu fail-open).
+- Bila pembacaan tabel `profiles` gagal (error DB), ditolak juga.
+
+Status HTTP dibedakan: **401** hanya untuk yang belum login / tanpa sesi; user yang **sudah login** tapi perannya bukan `admin_pengawas` (mis. `pm`/`checker`) mendapat **403** dengan pesan "peran Anda tidak diizinkan memicu ...". Route baca (GET gps-positions / road-segments / PDF) tetap 401 bila belum login — itu memang belum login, bukan soal peran.
 
 ## 5. Setelah login pertama (checklist pengawas)
 

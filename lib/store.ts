@@ -2,7 +2,7 @@
 // Mode demo memakai data contoh (lib/seed.ts) + localStorage untuk input baru,
 // supaya aplikasi bisa dicoba sebelum Supabase dihubungkan. Banner demo tampil di UI.
 import { getSupabase, isSupabaseConfigured } from './supabase';
-import { normalizeSuratJalan, duplicateSuratJalanMessage } from './validation';
+import { normalizeSuratJalan, duplicateSuratJalanMessage, tripExitDate } from './validation';
 import { formatID } from './constants';
 import { DEMO_TRIPS, DEMO_REMINDERS, DEMO_OVERSPEED, DEMO_DT, type DemoTrip } from './seed';
 
@@ -101,13 +101,25 @@ function toWIBTime(ts: string): string {
 export async function loadTrips(): Promise<TripView[]> {
   const sb = getSupabase();
   if (!sb) return demoTrips();
-  const { data, error } = await sb
-    .from('trips')
-    .select('id,surat_jalan,trip_date,shift,status,is_seed,loading_h,haul_loaded_h,dumping_h,return_empty_h,jam_masuk_tambang,jam_keluar_tambang,driver_name,dumping_location,master_vendors(name),master_dt(code,capacity_ton),master_seams(code),master_qualities(code),master_excavators(code),weighbridge(no_surat_timbangan,bruto_ton,tara_ton,netto_ton,tempat_timbang,weighed_at,weighed_by_name)')
-    .order('trip_date', { ascending: false })
-    .order('created_at', { ascending: false })
-    .limit(500);
-  if (error || !data) return demoTrips();
+  // PAGINASI (2c): PostgREST membatasi 1.000 baris per request — .limit(500)
+  // lama memotong eomActualTotal pada periode ~1.000 ritase (30.000 ton).
+  // Ambil per halaman 1.000 sampai habis, dibatasi 10.000 baris sebagai
+  // pengaman (di atas itu dashboard butuh agregasi server, bukan daftar).
+  const PAGE = 1000;
+  const MAX_ROWS = 10000;
+  const all: any[] = [];
+  for (let from = 0; from < MAX_ROWS; from += PAGE) {
+    const { data, error } = await sb
+      .from('trips')
+      .select('id,surat_jalan,trip_date,shift,status,is_seed,loading_h,haul_loaded_h,dumping_h,return_empty_h,jam_masuk_tambang,jam_keluar_tambang,driver_name,dumping_location,master_vendors(name),master_dt(code,capacity_ton),master_seams(code),master_qualities(code),master_excavators(code),weighbridge(no_surat_timbangan,bruto_ton,tara_ton,netto_ton,tempat_timbang,weighed_at,weighed_by_name)')
+      .order('trip_date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .range(from, from + PAGE - 1);
+    if (error || !data) return demoTrips();
+    all.push(...data);
+    if (data.length < PAGE) break;
+  }
+  const data = all;
   return (data as any[]).map((r) => {
     const wb = Array.isArray(r.weighbridge) ? r.weighbridge[0] : r.weighbridge;
     return {
@@ -213,7 +225,10 @@ export async function saveTrip(input: {
     seam_id: seam.data.id, quality_id: qual.data.id, excavator_id: exc.data.id,
     dumping_location: input.dumping || 'RL39 ROM B',
     jam_masuk_tambang: `${input.tanggal}T${input.jam_masuk}:00+07:00`,
-    jam_keluar_tambang: `${input.tanggal}T${input.jam_keluar}:00+07:00`,
+    // Shift 2 lintas tengah malam (masuk 23:30, keluar 00:45): jam keluar
+    // memakai tanggal +1 hari (tripExitDate) supaya timestamptz-nya benar
+    // dan lolos check constraint DB (jam_keluar > jam_masuk).
+    jam_keluar_tambang: `${tripExitDate(input.tanggal, input.jam_masuk, input.jam_keluar, input.shift)}T${input.jam_keluar}:00+07:00`,
     status: 'OPEN', is_seed: false,
   });
   if (error) {
@@ -295,6 +310,33 @@ export async function markReminder(id: string, status: 'DIBACA' | 'DITINDAKLANJU
 }
 
 export function demoMode(): boolean { return !isSupabaseConfigured; }
+
+/**
+ * Ritase TERBARU satu DT (4e): urutkan tanggal MENURUN, lalu jam keluar
+ * MENURUN untuk ritase di hari yang sama — komparator mengembalikan 0
+ * bila tanggal DAN jam keluar sama (dulu: tidak pernah 0, dan ritase
+ * terbaru di hari yang sama dipilih sembarang tergantung urutan datang).
+ * Dipakai app/peta/page.tsx (status muatan) — diekstrak ke sini supaya
+ * bisa diuji unit (scripts/test-trip-helpers.mjs).
+ */
+/**
+ * Komparator "ritase terbaru dulu" (4e): tanggal MENURUN, lalu jam keluar
+ * MENURUN untuk ritase di hari yang sama; 0 bila tanggal DAN jam keluar
+ * sama. Diekspor supaya bisa diuji langsung (scripts/test-trip-helpers.mjs).
+ */
+export function compareTripsByRecency(a: TripView, b: TripView): number {
+  if (a.tanggal !== b.tanggal) return a.tanggal < b.tanggal ? 1 : -1; // tanggal terbaru dulu
+  const ja = a.jam_keluar || '';
+  const jb = b.jam_keluar || '';
+  if (ja !== jb) return ja < jb ? 1 : -1; // jam keluar terbaru dulu
+  return 0;
+}
+
+export function latestTripForDtCode(trips: TripView[], dtCode: string): TripView | null {
+  const mine = trips.filter((x) => x.dt_code === dtCode);
+  if (mine.length === 0) return null;
+  return [...mine].sort(compareTripsByRecency)[0] ?? null;
+}
 
 // ---------- Target harian EOM (dari file Excel Standar Parameter Operation) ----------
 export interface DailyTarget { tanggal: string; target_ton: number; periode_eom: string; sumber_file: string | null; }

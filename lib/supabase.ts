@@ -1,5 +1,6 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import type { Role } from './types';
+import { secretsEqual } from './secret-compare';
 
 // Semua kredensial HANYA dari environment variable.
 // User sudah punya project Supabase sendiri — jangan hardcode URL/key apa pun di sini.
@@ -62,17 +63,25 @@ export async function isCronOrSession(req: Request): Promise<boolean> {
   const h = req.headers.get('authorization') ?? req.headers.get('Authorization');
   const bearer = h?.startsWith('Bearer ') ? h.slice('Bearer '.length).trim() : null;
   const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && bearer && bearer === cronSecret) return true;
+  // Perbandingan secret dalam waktu konstan (3a): JANGAN `bearer === cronSecret`
+  // — timing attack membocorkan awalan secret. secretsEqual meng-hash kedua
+  // sisi dengan SHA-256 dulu sehingga panjang selalu sama, lalu membandingkan
+  // digest tanpa early-exit; secret dengan panjang berbeda tidak crash.
+  if (cronSecret && bearer && (await secretsEqual(bearer, cronSecret))) return true;
   return (await getRequestUser(req)) !== null;
 }
 
 /**
  * Peran (role) user login dari tabel profiles — dibaca dengan service_role
  * (melewati RLS) berdasarkan id user dari token sesi. Null bila tidak ada
- * token valid ATAU baris profiles-nya tidak ditemukan / tidak terbaca.
+ * user ATAU baris profiles-nya tidak ditemukan / tidak terbaca.
+ *
+ * Menerima user yang SUDAH diambil lewat getRequestUser(req) — JANGAN
+ * memanggil getRequestUser lagi di dalam sini, supaya tiap request hanya
+ * memvalidasi token sekali (dulu getRequestUser terpanggil 2x per request:
+ * sekali di isCronOrAdmin, sekali lagi di sini).
  */
-export async function getRequestUserRole(req: Request): Promise<Role | null> {
-  const user = await getRequestUser(req);
+export async function getRequestUserRole(user: User | null): Promise<Role | null> {
   if (!user) return null;
   const admin = getSupabaseAdmin();
   if (!admin) return null;
@@ -93,28 +102,85 @@ export async function getRequestUserRole(req: Request): Promise<Role | null> {
  * (GET gps-positions / road-segments / pdf tetap butuh login, tapi tidak
  * memicu tulis) — sesuai peran di README (pm = view-only).
  *
- * Fallback yang disengaja: bila peran TIDAK terbaca (baris profiles belum
- * dibuat untuk user itu — padahal akun dibuat admin, lalu peran diisi di
- * tabel profiles), sesi login tetap diizinkan supaya Admin Pengawas yang sah
- * tidak terblokir oleh data profil yang belum lengkap. Yang DITOLAK hanya
- * peran yang TERBACA sebagai pm/checker. Bila nanti semua akun dijamin punya
- * baris profiles, fallback ini bisa diperketat jadi tolak-bila-tak-dikenal.
+ * Aturan peran tak terbaca (role === null) — FAIL-CLOSED dengan SATU
+ * pengecualian bootstrap:
+ *  - Bila tabel profiles MASIH KOSONG SAMA SEKALI (instalasi baru, belum
+ *    ada admin sama sekali), user login diizinkan — supaya admin pertama
+ *    tidak terblokir sebelum sempat membuat baris profiles-nya
+ *    (lihat README_DEPLOY.md §4: akun pertama dibuat, LALU baris
+ *    profiles-nya diisi; tanpa pengecualian ini admin pertama tidak bisa
+ *    memicu poll/segmen sama sekali).
+ *  - Bila profiles sudah berisi minimal 1 baris, user tanpa peran yang
+ *    terbaca DITOLAK — dulu fail-open (return true) sehingga akun apa pun
+ *    yang login tanpa baris profiles bisa memicu tulis.
+ *  - Bila pengecekan tabel profiles gagal (error DB), DITOLAK (fail-closed).
  */
 export async function isCronOrAdmin(req: Request): Promise<boolean> {
+  const verdict = await checkCronOrAdmin(req, 'endpoint ini');
+  return verdict.allowed;
+}
+
+/**
+ * Seperti isCronOrAdmin, tapi membedakan ALASAN penolakan supaya route bisa
+ * menjawab status HTTP yang tepat:
+ *  - 401: belum login / tanpa sesi (tidak ada token valid, bukan CRON_SECRET).
+ *  - 403: SUDAH login, tapi perannya bukan admin_pengawas (pm/checker), atau
+ *    perannya tidak terbaca padahal tabel profiles sudah berisi admin lain.
+ * `action` dipakai di pesan 403, mis. "memicu poll GPS" / "POST /api/road-segments".
+ */
+export async function checkCronOrAdmin(
+  req: Request,
+  action: string,
+): Promise<{ allowed: true } | { allowed: false; status: 401 | 403; message: string }> {
   const h = req.headers.get('authorization') ?? req.headers.get('Authorization');
   const bearer = h?.startsWith('Bearer ') ? h.slice('Bearer '.length).trim() : null;
   const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && bearer && bearer === cronSecret) return true;
+  // Perbandingan dalam waktu konstan — lihat komentar di isCronOrSession.
+  if (cronSecret && bearer && (await secretsEqual(bearer, cronSecret))) return { allowed: true };
   const user = await getRequestUser(req);
-  if (!user) return false;
-  const role = await getRequestUserRole(req);
-  if (role === null) return true; // peran tak terbaca: jangan blokir admin yang sah (lihat komentar di atas)
-  return role === 'admin_pengawas';
+  if (!user) {
+    return {
+      allowed: false, status: 401,
+      message: 'Butuh login: sesi Supabase tidak ditemukan atau sudah kedaluwarsa. Login ulang di dashboard.',
+    };
+  }
+  const role = await getRequestUserRole(user);
+  if (role === 'admin_pengawas') return { allowed: true };
+  if (role !== null) {
+    return {
+      allowed: false, status: 403,
+      message: `Peran Anda (${role}) tidak diizinkan memicu ${action}. Hanya Admin Pengawas (atau cron resmi dengan CRON_SECRET) yang boleh. PM/checker hanya boleh membaca.`,
+    };
+  }
+  // Peran tak terbaca: izinkan HANYA bila tabel profiles masih kosong sama
+  // sekali (bootstrap admin pertama — lihat komentar isCronOrAdmin di atas).
+  const admin = getSupabaseAdmin();
+  if (!admin) {
+    return { allowed: false, status: 403, message: `Peran Anda tidak terbaca dan tidak bisa diverifikasi, sehingga tidak diizinkan memicu ${action}. Minta Admin Pengawas mengisi baris profiles Anda.` };
+  }
+  try {
+    const { data, error } = await admin.from('profiles').select('id').limit(1);
+    if (error) {
+      return { allowed: false, status: 403, message: `Peran Anda tidak terbaca (gagal membaca tabel profiles), sehingga tidak diizinkan memicu ${action}. Minta Admin Pengawas mengisi baris profiles Anda.` };
+    }
+    if ((data?.length ?? 0) === 0) return { allowed: true }; // bootstrap: belum ada admin sama sekali
+  } catch {
+    return { allowed: false, status: 403, message: `Peran Anda tidak terbaca (gagal membaca tabel profiles), sehingga tidak diizinkan memicu ${action}. Minta Admin Pengawas mengisi baris profiles Anda.` };
+  }
+  return {
+    allowed: false, status: 403,
+    message: `Peran Anda tidak diizinkan memicu ${action}: akun Anda belum punya peran Admin Pengawas di tabel profiles. Minta Admin Pengawas mengisi baris profiles Anda.`,
+  };
 }
 
 /** Respons 401 standar untuk API route yang butuh sesi login. */
 export function unauthorizedResponse(message = 'Butuh login: sesi Supabase tidak ditemukan atau sudah kedaluwarsa. Login ulang di dashboard.') {
   return { status: 401 as const, body: { status: 'unauthorized', message } };
+}
+
+/** Respons 403 standar untuk user yang SUDAH login tapi perannya tidak diizinkan. */
+export function forbiddenResponse(message: string) {
+  return { status: 403 as const, body: { status: 'forbidden', message } };
 }
 
 // ---------- Helper client-side (B1) ----------

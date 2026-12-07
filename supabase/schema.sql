@@ -178,8 +178,14 @@ create table if not exists public.gps_positions (
   recorded_at timestamptz not null,      -- waktu server (UTC) -> tampil WIB di UI
   created_at timestamptz not null default now()
 );
-create index if not exists idx_gps_imei_time on public.gps_positions (imei, recorded_at desc);
-create index if not exists idx_gps_recorded on public.gps_positions (recorded_at desc);
+-- Unique index anti-duplikat GPS (1e): satu tracker tidak boleh punya dua
+-- baris pada recorded_at yang sama. Dedupe di app/api/gps-poll/route.ts
+-- (alreadyRecorded, ronde 4) tetap dipertahankan sebagai lapisan pertama;
+-- index ini lapisan database-nya (race dua poll bersamaan tetap tertangkap).
+-- Deploy BARU: tabel masih kosong, index langsung dibuat. DB LIVE: pakai
+-- migrasi 004 (membersihkan duplikat lama dulu sebelum membuat index).
+create unique index if not exists idx_gps_imei_recorded_unique
+  on public.gps_positions (imei, recorded_at);
 
 -- Segmen jalan ala RoadIQ per 100 m di koridor Pit-Jetty.
 -- GPS SAJA tidak mendeteksi lubang: yang diukur = kecepatan rata-rata,
@@ -229,6 +235,12 @@ create unique index if not exists idx_road_segments_segment_no_gps
 drop index if exists public.idx_road_segments_segment_key;
 create unique index if not exists idx_road_segments_segment_key
   on public.road_segments (segment_key);
+-- Index skor prioritas ROADIQ (sudah ada di migrasi 002; ditambahkan di
+-- sini supaya deploy BARU dari schema.sql saja sudah lengkap tanpa 002).
+-- Hanya kelengkapan deploy baru — DB live yang sudah menjalankan 002
+-- tidak berubah (IF NOT EXISTS).
+create index if not exists idx_road_segments_priority
+  on public.road_segments (priority_score desc nulls last);
 
 create table if not exists public.poll_log (
   id uuid primary key default gen_random_uuid(),
@@ -378,60 +390,158 @@ alter table public.poll_log enable row level security;
 alter table public.settings enable row level security;
 
 -- Helper: peran user yang sedang login.
-create or replace function public.my_role() returns text language sql stable as $$
+-- SECURITY DEFINER + SET search_path = public (1c): "profiles read own or
+-- admin" memanggil fungsi ini saat membaca public.profiles — bila fungsi
+-- ini SECURITY INVOKER (default), pembacaan profiles di dalam fungsi
+-- memicu lagi policy yang sama -> rekursi RLS tak terbatas (Postgres
+-- 42P17). Sebagai DEFINER, fungsi melewati RLS dan membaca langsung
+-- dengan hak pemilik, jadi rekursi putus. search_path dikunci ke public
+-- supaya pencarian skema tidak bisa dibajak.
+create or replace function public.my_role() returns text
+language sql stable security definer set search_path = public as $$
   select role::text from public.profiles where id = auth.uid();
 $$;
 
+-- Trigger: non-admin hanya boleh mengubah STATUS (+ updated_at) reminder (1b).
+-- Policy "reminders update" di bawah memang mengizinkan semua user login
+-- (supaya PM/checker bisa menandai DIBACA/DITINDAKLANJUTI) — tapi tanpa
+-- batasan kolom, pm view-only bisa mengubah message, dt_code, driver_name,
+-- vendor_name, type, overspeed_event_id. Policy RLS tidak bisa membatasi
+-- PER KOLOM, jadi pembatasnya trigger BEFORE UPDATE ini: bila ada kolom
+-- selain status/updated_at yang berubah dan pelakunya bukan admin, tolak.
+-- service_role (auth.uid() null — API route server) dan admin_pengawas
+-- boleh mengubah apa saja.
+create or replace function public.restrict_reminder_update()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null or public.my_role() = 'admin_pengawas' then
+    return new;
+  end if;
+  if new.message is distinct from old.message
+    or new.dt_code is distinct from old.dt_code
+    or new.driver_name is distinct from old.driver_name
+    or new.vendor_name is distinct from old.vendor_name
+    or new.type is distinct from old.type
+    or new.overspeed_event_id is distinct from old.overspeed_event_id
+    or new.trip_id is distinct from old.trip_id
+    or new.created_at is distinct from old.created_at
+  then
+    raise exception 'Hanya Admin Pengawas yang boleh mengubah isi reminder; peran lain hanya boleh mengubah status.';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists trg_restrict_reminder_update on public.reminders;
+create trigger trg_restrict_reminder_update
+  before update on public.reminders
+  for each row execute function public.restrict_reminder_update();
+
 -- Semua user login boleh BACA data operasional (PM = view-only lewat sini).
 -- Tulis dibatasi per peran; service_role (server) melewati RLS.
--- PERBAIKAN 2026-12-07: variabel loop t harus dideklarasikan (record),
--- kalau tidak Postgres menolak: "loop variable ... must be a record variable".
-do $$ declare tbl text; begin
-  -- profiles: baca sendiri / admin baca semua
-  create policy "profiles read own or admin" on public.profiles for select using (id = auth.uid() or public.my_role() = 'admin_pengawas');
-  create policy "profiles insert self" on public.profiles for insert with check (id = auth.uid());
-  create policy "profiles update admin" on public.profiles for update using (public.my_role() = 'admin_pengawas');
+-- (1d) SETIAP policy ditulis sebagai pasangan DROP POLICY IF EXISTS +
+-- CREATE POLICY sendiri — JANGAN lagi dibungkus satu blok
+-- DO $$ ... EXCEPTION WHEN duplicate_object THEN NULL; END $$;.
+-- Blok itu menelan SEMUA error diam-diam: bila satu policy gagal dibuat
+-- (mis. salah nama kolom), eksekusi lanjut seolah semua policy berhasil
+-- dan policy yang hilang baru ketahuan saat sudah bocor di produksi.
+-- Dengan DROP + CREATE per policy, schema.sql gagal keras di baris yang
+-- salah dan idempotent bila dijalankan ulang.
+-- profiles: baca sendiri / admin baca semua
+drop policy if exists "profiles read own or admin" on public.profiles;
+create policy "profiles read own or admin" on public.profiles for select using (id = auth.uid() or public.my_role() = 'admin_pengawas');
+-- (1a) insert self HANYA dengan role = 'pm': policy lama (id = auth.uid()
+-- saja) membiarkan user baru mendaftarkan dirinya sebagai admin_pengawas
+-- (self-escalation) — kolom role dikirim dari client saat insert profile.
+-- Bila butuh peran selain pm, Admin Pengawas yang mengubahnya lewat
+-- policy "profiles update admin" (atau service_role / SQL Editor).
+drop policy if exists "profiles insert self" on public.profiles;
+create policy "profiles insert self" on public.profiles for insert with check (id = auth.uid() and role = 'pm');
+drop policy if exists "profiles update admin" on public.profiles;
+create policy "profiles update admin" on public.profiles for update using (public.my_role() = 'admin_pengawas');
 
-  -- master: baca semua login; tulis hanya admin_pengawas
-  for tbl in select unnest(array['master_vendors','master_dt','master_excavators','master_seams','master_qualities','master_seam_quality','master_drivers']) loop
-    execute format('create policy "read %I" on public.%I for select using (auth.uid() is not null)', tbl, tbl);
-    execute format('create policy "write %I admin" on public.%I for all using (public.my_role() = %L)', tbl, tbl, 'admin_pengawas');
-  end loop;
+-- master: baca semua login; tulis hanya admin_pengawas
+drop policy if exists "read master_vendors" on public.master_vendors;
+create policy "read master_vendors" on public.master_vendors for select using (auth.uid() is not null);
+drop policy if exists "write master_vendors admin" on public.master_vendors;
+create policy "write master_vendors admin" on public.master_vendors for all using (public.my_role() = 'admin_pengawas');
+drop policy if exists "read master_dt" on public.master_dt;
+create policy "read master_dt" on public.master_dt for select using (auth.uid() is not null);
+drop policy if exists "write master_dt admin" on public.master_dt;
+create policy "write master_dt admin" on public.master_dt for all using (public.my_role() = 'admin_pengawas');
+drop policy if exists "read master_excavators" on public.master_excavators;
+create policy "read master_excavators" on public.master_excavators for select using (auth.uid() is not null);
+drop policy if exists "write master_excavators admin" on public.master_excavators;
+create policy "write master_excavators admin" on public.master_excavators for all using (public.my_role() = 'admin_pengawas');
+drop policy if exists "read master_seams" on public.master_seams;
+create policy "read master_seams" on public.master_seams for select using (auth.uid() is not null);
+drop policy if exists "write master_seams admin" on public.master_seams;
+create policy "write master_seams admin" on public.master_seams for all using (public.my_role() = 'admin_pengawas');
+drop policy if exists "read master_qualities" on public.master_qualities;
+create policy "read master_qualities" on public.master_qualities for select using (auth.uid() is not null);
+drop policy if exists "write master_qualities admin" on public.master_qualities;
+create policy "write master_qualities admin" on public.master_qualities for all using (public.my_role() = 'admin_pengawas');
+drop policy if exists "read master_seam_quality" on public.master_seam_quality;
+create policy "read master_seam_quality" on public.master_seam_quality for select using (auth.uid() is not null);
+drop policy if exists "write master_seam_quality admin" on public.master_seam_quality;
+create policy "write master_seam_quality admin" on public.master_seam_quality for all using (public.my_role() = 'admin_pengawas');
+drop policy if exists "read master_drivers" on public.master_drivers;
+create policy "read master_drivers" on public.master_drivers for select using (auth.uid() is not null);
+drop policy if exists "write master_drivers admin" on public.master_drivers;
+create policy "write master_drivers admin" on public.master_drivers for all using (public.my_role() = 'admin_pengawas');
 
-  -- trips: baca semua login; buat hanya checker_pit + admin; ubah hanya admin
-  create policy "trips read" on public.trips for select using (auth.uid() is not null);
-  create policy "trips insert checker" on public.trips for insert with check (public.my_role() in ('checker_pit','admin_pengawas'));
-  create policy "trips update admin" on public.trips for update using (public.my_role() = 'admin_pengawas');
+-- trips: baca semua login; buat hanya checker_pit + admin; ubah hanya admin
+drop policy if exists "trips read" on public.trips;
+create policy "trips read" on public.trips for select using (auth.uid() is not null);
+drop policy if exists "trips insert checker" on public.trips;
+create policy "trips insert checker" on public.trips for insert with check (public.my_role() in ('checker_pit','admin_pengawas'));
+drop policy if exists "trips update admin" on public.trips;
+create policy "trips update admin" on public.trips for update using (public.my_role() = 'admin_pengawas');
 
-  -- weighbridge: baca semua; tulis hanya checker_timbangan + admin
-  create policy "wb read" on public.weighbridge for select using (auth.uid() is not null);
-  create policy "wb insert timbangan" on public.weighbridge for insert with check (public.my_role() in ('checker_timbangan','admin_pengawas'));
+-- weighbridge: baca semua; tulis hanya checker_timbangan + admin
+drop policy if exists "wb read" on public.weighbridge;
+create policy "wb read" on public.weighbridge for select using (auth.uid() is not null);
+drop policy if exists "wb insert timbangan" on public.weighbridge;
+create policy "wb insert timbangan" on public.weighbridge for insert with check (public.my_role() in ('checker_timbangan','admin_pengawas'));
 
-  -- reminders: baca semua; update status boleh semua peran operasional (tandai dibaca/ditindaklanjuti)
-  create policy "reminders read" on public.reminders for select using (auth.uid() is not null);
-  create policy "reminders update" on public.reminders for update using (auth.uid() is not null);
-  -- reminders insert: peran timbangan/admin (trigger SECURITY DEFINER di
-  -- atas sudah melewati RLS; policy ini untuk jalur insert langsung).
-  create policy "reminders insert timbangan" on public.reminders for insert with check (public.my_role() in ('checker_timbangan','admin_pengawas'));
+-- reminders: baca semua; update status boleh semua peran operasional (tandai dibaca/ditindaklanjuti).
+-- Isi reminder (message, dt_code, driver_name, vendor_name, type,
+-- overspeed_event_id) dilindungi trigger trg_restrict_reminder_update (1b)
+-- — policy ini sengaja tetap longgar supaya PM/checker tetap bisa ubah status.
+drop policy if exists "reminders read" on public.reminders;
+create policy "reminders read" on public.reminders for select using (auth.uid() is not null);
+drop policy if exists "reminders update" on public.reminders;
+create policy "reminders update" on public.reminders for update using (auth.uid() is not null);
+-- reminders insert: peran timbangan/admin (trigger SECURITY DEFINER di
+-- atas sudah melewati RLS; policy ini untuk jalur insert langsung).
+drop policy if exists "reminders insert timbangan" on public.reminders;
+create policy "reminders insert timbangan" on public.reminders for insert with check (public.my_role() in ('checker_timbangan','admin_pengawas'));
 
-  -- overspeed / gps / segments / poll_log: baca semua login; tulis via service_role (API route)
-  create policy "overspeed read" on public.overspeed_events for select using (auth.uid() is not null);
-  create policy "gps read" on public.gps_positions for select using (auth.uid() is not null);
-  create policy "segments read" on public.road_segments for select using (auth.uid() is not null);
-  create policy "poll log read" on public.poll_log for select using (auth.uid() is not null);
+-- overspeed / gps / segments / poll_log: baca semua login; tulis via service_role (API route)
+drop policy if exists "overspeed read" on public.overspeed_events;
+create policy "overspeed read" on public.overspeed_events for select using (auth.uid() is not null);
+drop policy if exists "gps read" on public.gps_positions;
+create policy "gps read" on public.gps_positions for select using (auth.uid() is not null);
+drop policy if exists "segments read" on public.road_segments;
+create policy "segments read" on public.road_segments for select using (auth.uid() is not null);
+drop policy if exists "poll log read" on public.poll_log;
+create policy "poll log read" on public.poll_log for select using (auth.uid() is not null);
 
-  -- settings: baca semua; tulis hanya admin
-  create policy "settings read" on public.settings for select using (auth.uid() is not null);
-  create policy "settings write admin" on public.settings for all using (public.my_role() = 'admin_pengawas');
+-- settings: baca semua; tulis hanya admin
+drop policy if exists "settings read" on public.settings;
+create policy "settings read" on public.settings for select using (auth.uid() is not null);
+drop policy if exists "settings write admin" on public.settings;
+create policy "settings write admin" on public.settings for all using (public.my_role() = 'admin_pengawas');
 
-  -- daily_targets: baca semua login; tulis (impor) hanya admin_pengawas
-  create policy "daily_targets read" on public.daily_targets for select using (auth.uid() is not null);
-  create policy "daily_targets write admin" on public.daily_targets for all using (public.my_role() = 'admin_pengawas');
+-- daily_targets: baca semua login; tulis (impor) hanya admin_pengawas
+drop policy if exists "daily_targets read" on public.daily_targets;
+create policy "daily_targets read" on public.daily_targets for select using (auth.uid() is not null);
+drop policy if exists "daily_targets write admin" on public.daily_targets;
+create policy "daily_targets write admin" on public.daily_targets for all using (public.my_role() = 'admin_pengawas');
 
-  -- violation_letters: baca semua login (PM/pengawas bisa melihat surat yang terbit);
-  -- tulis hanya lewat service_role (API route /api/reminders/[id]/pdf).
-  create policy "violation_letters read" on public.violation_letters for select using (auth.uid() is not null);
-exception when duplicate_object then null; end $$;
+-- violation_letters: baca semua login (PM/pengawas bisa melihat surat yang terbit);
+-- tulis hanya lewat service_role (API route /api/reminders/[id]/pdf).
+drop policy if exists "violation_letters read" on public.violation_letters;
+create policy "violation_letters read" on public.violation_letters for select using (auth.uid() is not null);
 
 -- PERBAIKAN 2026-12-07 (bot live test 08:10 WIB): RLS saja TIDAK cukup.
 -- Tanpa GRANT eksplisit, REST API Supabase mengembalikan 403

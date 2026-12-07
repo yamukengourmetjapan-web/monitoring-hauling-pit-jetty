@@ -136,12 +136,25 @@ export async function GET(req: Request, ctx: { params: { id: string } }) {
     // reminder (h1) JANGAN dihitung lagi dari overspeed_events (h2), dan
     // event yang sedang disurati (rem.overspeed_event_id) DIKECUALIKAN —
     // sebelumnya kejadian itu ikut dihitung sebagai "pelanggaran sebelumnya".
+    // Fallback pra-migrasi 003: bila kolom reminders.overspeed_event_id
+    // belum ada (error 42703), query h1 di atas gagal — ulangi TANPA kolom
+    // itu supaya riwayat tidak diam-diam kosong (dulu: h1.data null,
+    // PDF tetap terbit tapi riwayat hanya berisi h2). Setelah 003 jalan,
+    // jalur pertama yang dipakai; tautan event tetap dihitung normal.
     const hist: any[] = [];
+    let h1Data: any[] = [];
     const h1 = await admin.from('reminders').select('created_at,type,message,overspeed_event_id')
       .eq('dt_code', rem.dt_code).neq('id', id).order('created_at', { ascending: false }).limit(10);
-    hist.push(...(h1.data ?? []));
+    if (h1.error && (h1.error as { code?: string }).code === '42703') {
+      const h1fallback = await admin.from('reminders').select('created_at,type,message')
+        .eq('dt_code', rem.dt_code).neq('id', id).order('created_at', { ascending: false }).limit(10);
+      h1Data = h1fallback.data ?? [];
+    } else {
+      h1Data = h1.data ?? [];
+    }
+    hist.push(...h1Data);
     const linkedEventIds = new Set<string>(
-      (h1.data ?? []).map((r: any) => r.overspeed_event_id).filter((x: unknown): x is string => typeof x === 'string' && x !== ''),
+      h1Data.map((r: any) => r.overspeed_event_id).filter((x: unknown): x is string => typeof x === 'string' && x !== ''),
     );
     if (typeof rem.overspeed_event_id === 'string' && rem.overspeed_event_id) linkedEventIds.add(rem.overspeed_event_id);
     const h2 = await admin.from('overspeed_events').select('id,created_at,speed_kmh,limit_kmh,zone')
@@ -203,7 +216,13 @@ export async function GET(req: Request, ctx: { params: { id: string } }) {
 
   if (!data) return NextResponse.json({ error: 'Gagal menyusun data surat.' }, { status: 500 });
   const buf = await buildViolationPdfBuffer(data);
-  const fname = `Surat-Peringatan-${data.jenis}-${data.dt_code}-${data.tanggal_terbit}.pdf`;
+  // Sanitasi dt_code di nama file (3d): dt_code berasal dari data (bisa
+  // berisi karakter seperti `"` / `;` / newline) — tanpa sanitasi, nilai
+  // itu lolos mentah ke header Content-Disposition dan bisa memutus header
+  // / menyuntikkan header lain (CRLF injection). Hanya huruf, angka,
+  // titik, underscore, dash yang lolos.
+  const safeDt = String(data.dt_code).replace(/[^A-Za-z0-9._-]/g, '_');
+  const fname = `Surat-Peringatan-${data.jenis}-${safeDt}-${data.tanggal_terbit}.pdf`;
   return new Response(buf as unknown as BodyInit, {
     headers: {
       'Content-Type': 'application/pdf',

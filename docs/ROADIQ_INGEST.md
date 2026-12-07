@@ -132,8 +132,21 @@ Kalau koordinat Pit tidak tersedia, diisi `0` dan request tidak gagal.
 | --- | --- | --- |
 | `samples` per request | maks 2.000 | 400 |
 | `segments` per request | maks 500 | 400 |
+| Ukuran body request (JSON) | maks 2 MB | 413 — pecah jadi beberapa request |
+| Titik per `segments[i].polyline` | maks 1.000 | 400 — sederhanakan polyline / pecah segmen |
 
 Insert `gps_positions` dilakukan per batch 500 baris.
+
+**Kenapa ada batas body 2 MB dan polyline 1.000 titik?** Tanpa batas ukuran
+body, satu request JSON raksasa bisa membuat server OOM sebelum validasi
+batch sempat jalan. Batch maksimum yang sah (2.000 samples + 500 segmen
+dengan polyline wajar) hanya ~300–500 KB, jadi 2 MB memberi ruang 4x
+lipat untuk trip panjang. Satu segmen ROADIQ ~20–100 m; pada 1 Hz dan
+40 km/jam itu ~9 titik per 100 m — 1.000 titik mencakup segmen sampai
+~11 km, jauh di atas koridor Pit–Jetty yang wajar, tapi mencegah satu
+segmen membawa puluhan ribu titik ke kolom JSONB `geometry`. Bila
+polyline melebihi batas, APK harus menyederhanakan (mis. Douglas-Peucker)
+atau memecah segmen sebelum mengirim.
 
 ## Contoh curl
 

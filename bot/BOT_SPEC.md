@@ -34,6 +34,10 @@ teks tetap jalan dan tidak ada alert yang hilang.
 Bot **tidak** membaca file Excel langsung. Target SPO masuk lewat tabel
 `daily_targets` (diimpor admin dari aplikasi web, lihat `lib/spo.ts`).
 
+Pembacaan tabel lewat `SupabaseRest.table()` memakai paginasi limit+offset
+(env `BOT_PAGE_SIZE`, default 1000) sampai semua baris terambil — agregat
+EOM tidak terpotong bila `trips`/`weighbridge` melewati 1000 baris.
+
 Nama tabel/kolom di atas diambil dari `supabase/schema.sql` — jangan
 mengarang nama baru. Bila skema berubah, ubah `bot.py` fungsi `load_all()`.
 
@@ -60,7 +64,10 @@ mengarang nama baru. Bila skema berubah, ubah `bot.py` fungsi `load_all()`.
 ### 2.3 Target per jam tertinggal — `TARGET_TERTINGGAL`
 
 - Target hari ini: `daily_targets[tanggal]` bila ada, else
-  `settings.daily_target_ton` (default 100 ton — hanya contoh).
+  `settings.daily_target_ton` (default 100 ton — hanya contoh — dan HANYA
+  bila nilainya None/tidak ada; nilai 0 yang disengaja dihormati sebagai 0,
+  bukan 100). Perilaku yang sama dipakai agregat EOM untuk tanggal tanpa
+  baris SPO.
 - Target kumulatif jam berjalan = target harian ÷ jam kerja × jam yang
   sudah lewat (jam kerja default 06:00–18:00 = 12 jam).
 - Aktual kumulatif = jumlah NETTO timbangan (`weighed_at`) sampai jam itu.
@@ -199,7 +206,23 @@ GPT-OSS, dst. Konsekuensinya:
      `open_long:<trip_id>`, `stop:<dt>:<tanggal>:<jam>`), daftar
      `processed_overspeed_ids`, tanggal ringkasan yang sudah dikirim.
   2. Cek tabel `reminders` sebelum menulis OVERWEIGHT (satu per ritase).
-  3. Unique constraint database (`trips.surat_jalan`, `weighbridge.trip_id`).
+  3. OVERSPEED didedupe lewat `reminders.overspeed_event_id` — kunci yang
+     sama dipakai `/api/gps-poll` sejak migrasi 003: bot melewati event
+     yang sudah punya reminder di tabel itu, mengecek sekali lagi tepat
+     sebelum insert (bila gps-poll menulis di tengah putaran), dan selalu
+     menyimpan `overspeed_event_id` saat insert reminder OVERSPEED.
+  4. Unique constraint database (`trips.surat_jalan`, `weighbridge.trip_id`).
+- Retry Supabase: hanya GET yang di-retry 5x (backoff, idempoten). POST
+  insert TIDAK di-retry (1x percobaan): putus koneksi setelah request
+  terkirim bisa berarti baris sudah tersimpan — retry akan membuat
+  reminder kembar. POST yang gagal melempar error jelas dan reminder
+  tidak ditulis (tetap outbox).
+- `state.json` ditulis atomik (file sementara + `os.replace()`), dan tiap
+  putaran yang menulis state memegang file lock `state.lock` (flock):
+  putaran kedua yang datang bersamaan dilewati dengan pesan
+  "Bot lain sedang berjalan", bukan menimpa state. Lock dilepas OS bila
+  proses mati — tidak bisa nyangkut permanen. Dry-run tidak memakai lock
+  (tidak menulis state).
 - `--dry-run`: tidak menulis DB, tidak kirim webhook, tidak simpan state.
   Outbox tetap ditulis dan ditandai DRY-RUN.
 - `--fixture`: database diganti file JSON lokal — tidak menyentuh Supabase

@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadTrips, loadReminders, loadSettings, loadDailyTargets, demoMode, type TripView, type ReminderView, type SettingsView, type DailyTarget } from '../lib/store';
-import { computeDayProgress } from '../lib/progress';
+import { computeDayProgress, dayTon } from '../lib/progress';
 import { fetchWithAuth } from '../lib/supabase';
 import { eomPeriodStart, eomLabel, eomKey, dateInEom } from '../lib/eom';
 import { BarChart } from '../components/Charts';
@@ -61,6 +61,11 @@ export default function Dashboard() {
   const targetMap = useMemo(() => new Map(dailyTargets.map((d) => [d.tanggal, Number(d.target_ton)])), [dailyTargets]);
   const targetSource: 'file' | 'default' = targetMap.has(shownDate) ? 'file' : 'default';
   const target = targetMap.get(shownDate) ?? settings?.daily_target_ton ?? DAILY_TARGET_TON_DEFAULT;
+  // KPI HARIAN (2c): tonase hari yang ditampilkan SAJA (shownDate, 1 hari) —
+  // dulu kartu "% dari target harian" memakai totalTon SEMUA tanggal,
+  // sehingga persentasenya membengkak melewati 100% begitu ada data
+  // lebih dari satu hari. totalTon tetap dipakai kartu "Produksi (data tampil)".
+  const dayTonShown = useMemo(() => dayTon(closed, shownDate), [closed, shownDate]);
   // Progres EOM (26-25): target & aktual kumulatif dalam periode EOM tanggal yang ditampilkan.
   const eomStart = useMemo(() => eomPeriodStart(shownDate), [shownDate]);
   const eomTargetsInPeriod = useMemo(() => dailyTargets.filter((d) => dateInEom(d.tanggal, eomStart)), [dailyTargets, eomStart]);
@@ -96,7 +101,22 @@ export default function Dashboard() {
     });
     return Array.from(m.entries());
   }, [closed]);
-  const tonPerJam = closed.length ? totalTon / Math.max(1, closed.length * 3.5) : 0; // perkiraan kasar dari jam kerja ritase contoh
+  // Ton/jam dari DURASI SIKLUS NYATA (jumlah tahap loading+haul+dumping+
+  // return per ritase, tiap tahap 0 < jam <= 12 — tahap parkir lintas hari
+  // dikeluarkan seperti di avgStage), bukan perkiraan kasar
+  // totalTon / (jumlah ritase x 3,5 jam). Bila tidak ada data tahap sama
+  // sekali, fallback ke estimasi lama supaya kartu tidak kosong.
+  const tonPerJam = useMemo(() => {
+    let hours = 0;
+    let withStages = 0;
+    for (const t of closed) {
+      const stages = [t.loading_h, t.haul_loaded_h, t.dumping_h, t.return_empty_h]
+        .filter((v): v is number => typeof v === 'number' && v > 0 && v <= CYCLE_STAGE_PARKING_HOURS);
+      if (stages.length) { hours += stages.reduce((a, b) => a + b, 0); withStages++; }
+    }
+    if (hours > 0) return totalTon / hours;
+    return closed.length ? totalTon / Math.max(1, closed.length * 3.5) : 0;
+  }, [closed, totalTon]);
   const stages = [
     { label: 'Loading di Pit', v: avgStage(closed, 'loading_h') },
     { label: 'Haul bermuatan', v: avgStage(closed, 'haul_loaded_h') },
@@ -120,8 +140,8 @@ export default function Dashboard() {
       <div className="grid kpi">
         <div className="card"><b>{totalTon.toLocaleString('id-ID', { maximumFractionDigits: 2 })} ton</b><span>Produksi (data tampil)</span></div>
         <div className="card"><b>{closed.length} / {open.length}</b><span>Ritase CLOSE / OPEN</span></div>
-        <div className="card"><b>{tonPerJam.toLocaleString('id-ID', { maximumFractionDigits: 1 })} ton/jam</b><span>Perkiraan ton/jam</span></div>
-        <div className="card"><b>{target ? Math.round((totalTon / target) * 100) : 0}%</b><span>dari target harian {target.toLocaleString('id-ID')} ton</span></div>
+        <div className="card"><b>{tonPerJam.toLocaleString('id-ID', { maximumFractionDigits: 1 })} ton/jam</b><span>Ton/jam (dari durasi siklus ritase)</span></div>
+        <div className="card"><b>{target ? Math.round((dayTonShown / target) * 100) : 0}%</b><span>dari target harian {target.toLocaleString('id-ID')} ton ({shownDate}: {dayTonShown.toLocaleString('id-ID', { maximumFractionDigits: 2 })} ton)</span></div>
         <div className="card"><b>{baru.length}</b><span>Reminder BARU (overweight/overspeed)</span></div>
       </div>
 
@@ -147,6 +167,9 @@ export default function Dashboard() {
           Sumber tonase HANYA dari timbangan (NETTO = BRUTO − TARA saat ritase CLOSE). Ritase OPEN = 0 ton sampai ditimbang.
           Target per jam = {target.toLocaleString('id-ID')} ton ÷ {progress.rows.length} jam kerja ({String(settings?.work_start_hour ?? 6).padStart(2, '0')}:00–{String(settings?.work_end_hour ?? 18).padStart(2, '0')}:00 WIB).
           Pengawas bisa mengubah target &amp; jam kerja di Pengaturan.
+          {progress.offHoursTon > 0 && (
+            <> Termasuk <b>{progress.offHoursTon.toLocaleString('id-ID')} ton</b> yang ditimbang di luar jam kerja (18:00–05:59 WIB / Shift 2) — tetap dihitung ke total hari ini, dilipat ke baris jam kerja terakhir.</>
+          )}
         </p>
         {progress.current && (
           <div className={`alert ${progress.onTrack ? 'ok' : 'err'}`} style={{ fontSize: 16 }}>

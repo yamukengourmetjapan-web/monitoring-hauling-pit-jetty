@@ -35,9 +35,19 @@ export function eomPeriodStart(d: Date | string): Date {
 export function eomPeriodEnd(start: Date): Date {
   return new Date(start.getFullYear(), start.getMonth() + 1, 25);
 }
+// Nama bulan Indonesia singkat (seperti 'id-ID' month:'short'):
+// dipakai eomLabel supaya label TIDAK bergantung zona waktu mesin SAMA
+// SEKALI — dulu toLocaleDateString(..., { timeZone: 'Asia/Jakarta' })
+// pada Date tengah malam lokal: di TZ=Asia/Makassar (+08:00) tanggal
+// 26 Nov 00:00 lokal = 25 Nov 23:00 WIB sehingga label mundur sehari
+// ("25 Nov 2026 – 24 Des 2026"). Format dari komponen integer
+// (getFullYear/getMonth/getDate) tidak pernah bergeser, di zona apa pun.
+const BULAN_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+function fmtTanggalID(x: Date): string {
+  return `${x.getDate()} ${BULAN_ID[x.getMonth()]} ${x.getFullYear()}`;
+}
 export function eomLabel(start: Date): string {
-  const fmt = (x: Date) => x.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
-  return `${fmt(start)} – ${fmt(eomPeriodEnd(start))}`;
+  return `${fmtTanggalID(start)} – ${fmtTanggalID(eomPeriodEnd(start))}`;
 }
 export function eomKey(start: Date): string {
   // Format dari komponen tanggal LOKAL (bukan toISOString/UTC): periode

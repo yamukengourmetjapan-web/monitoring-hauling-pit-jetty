@@ -1,7 +1,9 @@
-// Uji lib/eom.ts di dua zona waktu mesin (TZ=UTC dan TZ=Asia/Jakarta).
-// eomPeriodStart('2026-11-26') HARUS memberi 26 Nov 2026 di keduanya —
-// dulu new Date('2026-11-26T00:00:00+07:00') + .getDate() dibaca 25 Nov
-// saat mesin di TZ=UTC sehingga periode EOM mundur satu bulan.
+// Uji lib/eom.ts di EMPAT zona waktu mesin (UTC, WIB, WITA, WIT).
+// eomPeriodStart('2026-11-26') HARUS memberi 26 Nov 2026 dan
+// eomLabel HARUS "26 Nov 2026 – 25 Des 2026" di keempatnya —
+// dulu eomLabel memakai toLocaleDateString(timeZone Asia/Jakarta) pada
+// Date tengah malam lokal, sehingga di TZ=Asia/Makassar (+08:00) label
+// mundur sehari ("25 Nov 2026 – 24 Des 2026").
 // Cara pakai: node scripts/test-eom-tz.mjs
 // Keluar dengan kode 1 bila ada asersi yang gagal.
 import { execSync } from 'node:child_process';
@@ -25,20 +27,21 @@ for (const input of ['2026-11-26', '2026-12-25', '2026-12-26', '2026-11-25', '20
 }
 `);
   const assert = (cond, msg) => { if (!cond) throw new Error('GAGAL: ' + msg); console.log('OK:', msg); };
-  for (const tz of ['UTC', 'Asia/Jakarta']) {
+  for (const tz of ['UTC', 'Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura']) {
     const out = execSync(`node "${runner}"`, { encoding: 'utf-8', env: { ...process.env, TZ: tz } });
     console.log(`\n--- TZ=${tz} ---`);
     console.log(out.trim());
     const lines = out.trim().split('\n');
     const get = (input) => lines.find((l) => l.startsWith(input + ' -> ')) ?? '';
     assert(get('2026-11-26').includes('2026-11-26'), `[TZ=${tz}] eomPeriodStart('2026-11-26') = 26 Nov 2026`);
+    assert(get('2026-11-26').includes('26 Nov 2026 – 25 Des 2026'), `[TZ=${tz}] eomLabel('2026-11-26') = "26 Nov 2026 – 25 Des 2026"`);
     assert(get('2026-11-26').includes('2026-11-26_2026-12-25'), `[TZ=${tz}] eomKey 26 Nov = 2026-11-26_2026-12-25`);
     assert(get('2026-12-25').includes('2026-11-26'), `[TZ=${tz}] eomPeriodStart('2026-12-25') = 26 Nov 2026`);
     assert(get('2026-12-26').includes('2026-12-26'), `[TZ=${tz}] eomPeriodStart('2026-12-26') = 26 Des 2026`);
     assert(get('2026-11-25').includes('2026-10-26'), `[TZ=${tz}] eomPeriodStart('2026-11-25') = 26 Okt 2026`);
     assert(get('2026-01-15').includes('2025-12-26'), `[TZ=${tz}] eomPeriodStart('2026-01-15') = 26 Des 2025`);
   }
-  console.log('\nSemua asersi EOM lolos di TZ=UTC dan TZ=Asia/Jakarta.');
+  console.log('\nSemua asersi EOM lolos di TZ=UTC, TZ=Asia/Jakarta, TZ=Asia/Makassar, dan TZ=Asia/Jayapura.');
 } catch (e) {
   console.error(e.message);
   process.exitCode = 1;

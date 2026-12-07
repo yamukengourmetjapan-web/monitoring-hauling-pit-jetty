@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { formatID, ROADIQ_PRIORITY_ALERT, ROADIQ_PRIORITY_WATCH, ROADIQ_PRIORITY_MAX } from '../lib/constants';
+import { formatID, ROADIQ_PRIORITY_ALERT, ROADIQ_PRIORITY_WATCH, ROADIQ_PRIORITY_MAX, SPEED_LIMITS } from '../lib/constants';
+import { haversineM, type SpeedLimits } from '../lib/gps';
 
 export interface MapPosition {
   imei: string;
@@ -61,13 +62,17 @@ function escapeHtml(value: string | null | undefined): string {
 
 // Peta Leaflet + OpenStreetMap / satelit Esri (gratis, tanpa API key).
 // Leaflet dimuat dinamis di client saja supaya build Next.js (SSR) tidak gagal.
-export default function LiveMap({ positions, route, pit, jetty, demoCorridor, segments = [] }: {
+export default function LiveMap({ positions, route, pit, jetty, demoCorridor, segments = [], speedLimits }: {
   positions: MapPosition[];
   route: { lat: number; lng: number }[];
   pit: { lat: number; lng: number; label: string } | null;
   jetty: { lat: number; lng: number; label: string } | null;
   demoCorridor: boolean;
   segments?: MapSegment[];
+  /** Batas kecepatan dari tabel settings (Pit / bermuatan / kosong).
+   *  Bila tidak dikirim (mode demo), pakai default SPEED_LIMITS.
+   *  JANGAN hardcode 40 di warna marker. */
+  speedLimits?: SpeedLimits;
 }) {
   const divRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<any>(null);
@@ -170,15 +175,24 @@ export default function LiveMap({ positions, route, pit, jetty, demoCorridor, se
       segmentGroup.addTo(map);
       segmentGroupRef.current = segmentGroup;
       positions.forEach((p) => {
-        const over = p.speed_kmh > 40;
+        // Batas kecepatan posisi ini dari settings (4d): di dalam geofence
+        // Pit/Jetty (300 m) = batas Pit; di luar itu ikut status muatan
+        // (Bermuatan = loaded, selain itu = empty). Dulu hardcode `> 40`
+        // untuk semua posisi — pengawas mengubah batas di Pengaturan tapi
+        // warna marker tidak ikut berubah.
+        const limits = speedLimits ?? SPEED_LIMITS;
+        const inPit = pit && haversineM(p.lat, p.lng, pit.lat, pit.lng) <= 300;
+        const inJetty = jetty && haversineM(p.lat, p.lng, jetty.lat, jetty.lng) <= 300;
+        const limit = inPit || inJetty ? limits.pit : p.load_status === 'Bermuatan' ? limits.loaded : limits.empty;
+        const over = p.speed_kmh > limit;
         const label = `${p.dt_code ?? p.imei} · ${p.speed_kmh} km/jam`;
         L.marker([p.lat, p.lng], { icon: dot(over ? '#b91c1c' : '#15803d', label) }).addTo(map)
-          .bindPopup(`<b>${escapeHtml(p.dt_code ?? p.imei)}</b><br/>Kecepatan: ${escapeHtml(String(p.speed_kmh))} km/jam<br/>Status: ${escapeHtml(p.load_status ?? 'Tidak diketahui')}<br/>Terakhir: ${escapeHtml(new Date(p.recorded_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))} WIB<br/>IMEI: ${escapeHtml(p.imei)}`);
+          .bindPopup(`<b>${escapeHtml(p.dt_code ?? p.imei)}</b><br/>Kecepatan: ${escapeHtml(String(p.speed_kmh))} km/jam (batas ${escapeHtml(String(limit))} km/jam)<br/>Status: ${escapeHtml(p.load_status ?? 'Tidak diketahui')}<br/>Terakhir: ${escapeHtml(new Date(p.recorded_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))} WIB<br/>IMEI: ${escapeHtml(p.imei)}`);
         bounds.push([p.lat, p.lng]);
       });
       if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30] });
     })();
-  }, [positions, route, pit, jetty, demoCorridor, segments]);
+  }, [positions, route, pit, jetty, demoCorridor, segments, speedLimits]);
 
   return (
     <div>

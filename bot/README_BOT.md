@@ -117,9 +117,10 @@ opsi berikutnya adalah menjalankan bot sebagai GitHub Actions terjadwal
   `daily_summary_dates`. Bila `state.json` tidak berubah berhari-hari,
   service-nya mati — jalankan ulang langkah 4.
 - **Alert ganda?** Bot tidak mengirim alert yang sama dua kali (dedupe
-  `state.json` + cek tabel `reminders`). Bila alert terlewat karena bot
-  mati, jalankan manual sekali: `python bot.py` — bot memproses event
-  yang belum ada reminder-nya.
+  `state.json` + cek tabel `reminders`, OVERSPEED lewat
+  `overspeed_event_id`). Bila alert terlewat karena bot mati, jalankan
+  manual sekali: `python bot.py` — bot memproses event yang belum ada
+  reminder-nya.
 - **Ubah ambang:** edit `.env` (`BOT_SPEED_LIMIT_*`, `BOT_OPEN_MAX_HOURS`,
   `BOT_TARGET_LAG_MIN_TON`, dst.) lalu restart service. Jangan ubah angka
   di `bot.py` langsung kecuali ambang itu mau dikunci permanen.
@@ -133,6 +134,7 @@ opsi berikutnya adalah menjalankan bot sebagai GitHub Actions terjadwal
 | `SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY belum diisi` | `.env` belum dibuat / belum diisi; atau jalankan dari folder `bot/` |
 | `Supabase ... tidak bisa terhubung` | Internet mesin bot; URL Supabase salah; key salah |
 | Bot jalan tapi tidak ada alert | Cek `bot/outbox/` dan log: mungkin memang tidak ada pelanggaran hari itu; cek `state.json` |
+| Log "Bot lain sedang berjalan" | Dua eksekusi cron tumpang tindih — putaran dilewati, bukan error; tidak perlu diapa-apakan. Bila muncul terus-menerus, cek proses bot yang menggantung. |
 | AI selalu fallback template | `AI_BASE_URL` tidak terjangkau (FreeLLMAPI belum jalan?) atau key salah — aturan tetap jalan, ini bukan error fatal |
 | Pesan tidak sampai ke HP | `BOT_WEBHOOK_URL` belum diisi / webhook-nya error — pesan tetap ada di `bot/outbox/` |
 | `ModuleNotFoundError` | Bot tidak butuh modul luar — pastikan menjalankan `bot.py` dari repo ini, bukan salinan lama |

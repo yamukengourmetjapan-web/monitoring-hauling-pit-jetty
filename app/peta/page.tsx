@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { getSupabase, fetchWithAuth, isSupabaseConfigured } from '../../lib/supabase';
-import { loadTrips, type TripView } from '../../lib/store';
+import { loadTrips, latestTripForDtCode, type TripView } from '../../lib/store';
 import { formatWIB, todayWIBISO } from '../../lib/constants';
 
 const LiveMap = dynamic(() => import('../../components/LiveMap'), { ssr: false });
@@ -18,7 +18,7 @@ export default function PetaPage() {
   const [configured, setConfigured] = useState(false);
   const [selectedImei, setSelectedImei] = useState('');
   const [trips, setTrips] = useState<TripView[]>([]);
-  const [settings, setSettings] = useState<{ pit_lat: number | null; pit_lng: number | null; jetty_lat: number | null; jetty_lng: number | null } | null>(null);
+  const [settings, setSettings] = useState<{ pit_lat: number | null; pit_lng: number | null; jetty_lat: number | null; jetty_lng: number | null; speed_limit_pit: number | null; speed_limit_loaded: number | null; speed_limit_empty: number | null } | null>(null);
   const today = todayWIBISO();
 
   const refresh = useCallback(async () => {
@@ -38,7 +38,7 @@ export default function PetaPage() {
     void loadTrips().then(setTrips);
     const sb = getSupabase();
     if (sb) {
-      const { data } = await sb.from('settings').select('pit_lat,pit_lng,jetty_lat,jetty_lng').eq('id', 1).single();
+      const { data } = await sb.from('settings').select('pit_lat,pit_lng,jetty_lat,jetty_lng,speed_limit_pit,speed_limit_loaded,speed_limit_empty').eq('id', 1).single();
       if (data) setSettings(data);
     }
   }, []);
@@ -68,7 +68,7 @@ export default function PetaPage() {
 
   const loadStatus = (dtCode: string | null): string => {
     if (!dtCode) return 'Tidak diketahui';
-    const t = trips.filter((x) => x.dt_code === dtCode).sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1))[0];
+    const t = latestTripForDtCode(trips, dtCode);
     if (!t) return 'Tidak diketahui';
     return t.status === 'OPEN' ? 'Bermuatan' : 'Kosong';
   };
@@ -105,7 +105,19 @@ export default function PetaPage() {
       )}
 
       <div className="card">
-        <LiveMap positions={positionsWithStatus} route={route} pit={pit} jetty={jetty} demoCorridor={demoCorridor} segments={segments} />
+        <LiveMap
+          positions={positionsWithStatus}
+          route={route}
+          pit={pit}
+          jetty={jetty}
+          demoCorridor={demoCorridor}
+          segments={segments}
+          speedLimits={settings ? {
+            pit: Number(settings.speed_limit_pit ?? 25),
+            loaded: Number(settings.speed_limit_loaded ?? 40),
+            empty: Number(settings.speed_limit_empty ?? 50),
+          } : undefined}
+        />
         <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap', alignItems: 'center' }}>
           <span className="muted">Terakhir update: {lastUpdate ? `${formatWIB(lastUpdate)} WIB` : 'belum ada posisi'}</span>
           <label style={{ margin: 0 }}>Jejak rute DT hari ini ({today}):</label>

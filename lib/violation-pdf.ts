@@ -51,11 +51,16 @@ export function formatWaktuID(iso: string): string {
   }) + ' WIB';
 }
 
-/** Nomor surat: SP-<JENIS>-LHL/YYYY/MM/<4 digit dari id reminder>. */
+/** Nomor surat: SP-<JENIS>-LHL/YYYY/MM/<4 digit dari id reminder>.
+ *  Tahun/bulan diambil dalam WIB (Asia/Jakarta) — server (Netlify) jalan
+ *  di UTC, jadi new Date().getFullYear()/getMonth() mentah bisa salah
+ *  bulan di sekitar pergantian bulan WIB (00:00–06:59 WIB masih tanggal
+ *  kemarin di UTC). */
 export function letterNoFor(jenis: 'OVERSPEED' | 'OVERWEIGHT', createdAt: string, reminderId: string): string {
   const d = new Date(createdAt);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit' }).formatToParts(d);
+  const y = parts.find((p) => p.type === 'year')?.value ?? String(d.getFullYear());
+  const m = parts.find((p) => p.type === 'month')?.value ?? String(d.getMonth() + 1).padStart(2, '0');
   const seq = String(reminderId).replace(/[^A-Za-z0-9]/g, '').slice(-4).toUpperCase().padStart(4, '0');
   return `SP-${jenis}-LHL/${y}/${m}/${seq}`;
 }
@@ -138,14 +143,19 @@ export function buildViolationPdfBuffer(data: ViolationPdfData): Promise<Buffer>
     if (data.koridor_km) row('Posisi di koridor Pit–Jetty', data.koridor_km);
     row('Koridor', 'Pit Durian-Jetty (Hauling to Jetty)');
 
-    // ---- 4. Riwayat ----
-    section('4. Riwayat Pelanggaran Driver');
+    // ---- 4. Riwayat — PER UNIT DT (dt_code), bukan per driver (4a).
+    // Riwayat dihitung dari reminders + overspeed_events dengan filter
+    // dt_code (lihat route PDF) — satu DT bisa dipakai beberapa driver,
+    // jadi judul/teks "Riwayat Pelanggaran Driver" membebankan pelanggaran
+    // driver lain ke driver yang menerima surat ini. Judul dan kalimat
+    // memakai unit DT; nama driver tetap tercantum di bagian Kepada.
+    section(`4. Riwayat Pelanggaran DT ${data.dt_code}`);
     if (data.jumlah_pelanggaran_sebelumnya <= 0 && data.riwayat.length === 0) {
       doc.font('Helvetica').fontSize(10)
-        .text('Tidak ada pelanggaran sebelumnya yang tercatat untuk driver ini (ini pelanggaran pertama yang tercatat di sistem).');
+        .text(`Tidak ada pelanggaran sebelumnya yang tercatat untuk unit DT ${data.dt_code} ini (ini pelanggaran pertama yang tercatat di sistem untuk unit ini).`);
     } else {
       doc.font('Helvetica').fontSize(10)
-        .text(`Driver ini tercatat melakukan ${data.jumlah_pelanggaran_sebelumnya} pelanggaran sebelumnya:`);
+        .text(`Unit DT ${data.dt_code} ini tercatat melakukan ${data.jumlah_pelanggaran_sebelumnya} pelanggaran sebelumnya:`);
       doc.moveDown(0.2);
       data.riwayat.slice(0, 10).forEach((h, i) => {
         doc.font('Helvetica').fontSize(10)
@@ -181,6 +191,11 @@ export function buildViolationPdfBuffer(data: ViolationPdfData): Promise<Buffer>
     doc.moveDown(1.2);
 
     // ---- Tanda tangan ----
+    // Guard halaman (4a): blok tanda tangan + footer butuh ~150 pt vertikal.
+    // Bila sisa halaman < itu, pindah ke halaman baru supaya blok tidak
+    // terpotong dua halaman (dulu: doc.y bisa sudah di bawah 680 dan
+    // tanda tangan jatuh melewati batas bawah A4).
+    if (doc.y > 640) doc.addPage();
     const ySig = doc.y;
     doc.font('Helvetica').fontSize(10).text(`Tangucin, ${formatTanggalID(data.tanggal_terbit)}`, { align: 'right' });
     doc.moveDown(0.4);
