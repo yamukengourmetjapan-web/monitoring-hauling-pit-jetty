@@ -7,6 +7,7 @@ import { ROLES } from '../lib/constants';
 const LINKS = [
   { href: '/', label: 'Dashboard' },
   { href: '/peta', label: 'Peta Live' },
+  { href: '/jalan', label: 'Kondisi Jalan' },
   { href: '/ritase', label: 'Checker Pit' },
   { href: '/timbangan', label: 'Jembatan Timbang' },
   { href: '/target', label: 'Impor Target' },

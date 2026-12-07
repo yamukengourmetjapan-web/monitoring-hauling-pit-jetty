@@ -11,6 +11,7 @@ interface Pos { imei: string; dt_code: string | null; lat: number; lng: number; 
 
 export default function PetaPage() {
   const [positions, setPositions] = useState<Pos[]>([]);
+  const [segments, setSegments] = useState<any[]>([]);
   const [route, setRoute] = useState<{ lat: number; lng: number }[]>([]);
   const [status, setStatus] = useState('Memuat…');
   const [configured, setConfigured] = useState(false);
@@ -27,6 +28,11 @@ export default function PetaPage() {
       setStatus(j.message ?? j.status ?? '');
       setPositions(j.positions ?? []);
     } catch { setStatus('Gagal memuat posisi GPS.'); }
+    try {
+      const segRes = await fetch('/api/road-segments', { cache: 'no-store' });
+      const segJson = await segRes.json();
+      setSegments(segJson.segments ?? []);
+    } catch { setSegments([]); }
     void loadTrips().then(setTrips);
     const sb = getSupabase();
     if (sb) {
@@ -66,29 +72,37 @@ export default function PetaPage() {
   };
   const positionsWithStatus = positions.map((p) => ({ ...p, load_status: loadStatus(p.dt_code) }));
 
+  // Terakhir update = recorded_at terbaru dari posisi yang diterima.
+  const lastUpdate = useMemo(() => {
+    if (positions.length === 0) return null;
+    const latest = positions.reduce((a, b) => (a.recorded_at > b.recorded_at ? a : b));
+    return latest.recorded_at;
+  }, [positions]);
+
   return (
     <div>
       <h1 style={{ margin: '4px 0 2px' }}>Peta Live — Pergerakan DT (Pit → Jetty)</h1>
-      <p className="muted">Sumber: gpsserver.id (OBJECT_GET_LOCATIONS,* tiap menit + OBJECT_GET_ROUTE per DT). Peta: OpenStreetMap via Leaflet, tanpa API key berbayar. Refresh otomatis 30 detik.</p>
+      <p className="muted">Sumber: ROADIQ — HP di DT mengirim lokasi + getaran jalan ke endpoint ingest, diteruskan ke Supabase. Posisi diperbarui tiap ~30 menit dari ROADIQ (bukan live per detik). Peta: OpenStreetMap / satelit Esri via Leaflet, tanpa API key berbayar. Refresh otomatis 30 detik.</p>
 
       {!configured && (
         <div className="alert warn">
-          <b>GPS belum terhubung.</b> {status || 'GPS_API_KEY belum diisi dan/atau Supabase belum dikonfigurasi.'}
+          <b>GPS belum terhubung.</b> {status || 'ROADIQ belum mengirim data dan/atau Supabase belum dikonfigurasi.'}
           <br />Tidak ada posisi DT yang ditampilkan — aplikasi tidak mengarang posisi.
-          Cara menghubungkan: isi <code>GPS_API_KEY</code> di Vercel → Settings → Environment Variables,
+          Cara menghubungkan: pastikan HP ROADIQ di DT aktif dan mengirim data ke endpoint ingest ROADIQ,
           isi mapping IMEI → Nomor DT di Master Data (hanya Admin Pengawas), lalu isi koordinat Pit &amp; Jetty di Pengaturan.
         </div>
       )}
       {configured && positions.length === 0 && (
-        <div className="alert warn"><b>GPS terhubung, tapi belum ada posisi tersimpan.</b> Tunggu polling menit berikutnya, atau tekan “Poll GPS sekarang” di halaman Pengaturan. Periksa juga mapping IMEI di Master Data.</div>
+        <div className="alert warn"><b>GPS terhubung, tapi belum ada posisi tersimpan.</b> ROADIQ mengirim posisi tiap ~30 menit — tunggu kiriman berikutnya dari HP ROADIQ di DT. Periksa juga mapping IMEI di Master Data dan apakah aplikasi ROADIQ di HP masih aktif.</div>
       )}
       {demoCorridor && (
         <div className="banner"><b>Koridor di peta ini CONTOH.</b> Titik Pit memakai titik acuan Tangucin dan Jetty memakai titik contoh — keduanya harus diganti Admin Pengawas dengan koordinat survei Pit Durian &amp; Jetty di halaman Pengaturan.</div>
       )}
 
       <div className="card">
-        <LiveMap positions={positionsWithStatus} route={route} pit={pit} jetty={jetty} demoCorridor={demoCorridor} />
+        <LiveMap positions={positionsWithStatus} route={route} pit={pit} jetty={jetty} demoCorridor={demoCorridor} segments={segments} />
         <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span className="muted">Terakhir update: {lastUpdate ? `${formatWIB(lastUpdate)} WIB` : 'belum ada posisi'}</span>
           <label style={{ margin: 0 }}>Jejak rute DT hari ini ({today}):</label>
           <select value={selectedImei} onChange={(e) => void loadRoute(e.target.value)} style={{ width: 'auto', minWidth: 220 }}>
             <option value="">— Pilih DT —</option>
@@ -102,7 +116,7 @@ export default function PetaPage() {
       <div className="card">
         <h2>Posisi terakhir tiap DT</h2>
         {positions.length === 0 ? (
-          <p className="muted">Belum ada posisi. {configured ? 'Menunggu data polling.' : 'GPS belum terhubung.'}</p>
+          <p className="muted">Belum ada posisi. {configured ? 'Menunggu kiriman ROADIQ berikutnya (tiap ~30 menit).' : 'GPS belum terhubung.'}</p>
         ) : (
           <div style={{ overflowX: 'auto' }}>
           <table>

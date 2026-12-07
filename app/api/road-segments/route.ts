@@ -46,5 +46,21 @@ export async function GET() {
       avg_speed_kmh: s.avg_speed_kmh, stop_count: s.stop_count, sample_count: s.sample_count,
     }, { onConflict: 'segment_no' });
   }
-  return NextResponse.json({ configured: true, status: 'ok', segments });
+
+  // Baca kembali tabel road_segments supaya skor ROADIQ (migrasi 002:
+  // priority_score, median_anomaly_score, observation_count, confidence,
+  // geometry, segment_key) ikut terkirim bila kolomnya sudah ada.
+  // Kalau kolom baru belum ada (error 42703), ulangi select kolom dasar saja.
+  const fullCols = 'segment_no,distance_from_pit_m,avg_speed_kmh,stop_count,sample_count,computed_at,priority_score,median_anomaly_score,observation_count,confidence,geometry,segment_key';
+  const baseCols = 'segment_no,distance_from_pit_m,avg_speed_kmh,stop_count,sample_count,computed_at';
+  let stored: any[] | null = null;
+  const full = await admin.from('road_segments').select(fullCols).order('segment_no', { ascending: true });
+  if (full.error && full.error.code === '42703') {
+    const base = await admin.from('road_segments').select(baseCols).order('segment_no', { ascending: true });
+    if (!base.error) stored = base.data ?? [];
+  } else if (!full.error) {
+    stored = full.data ?? [];
+  }
+  // Kalau baca ulang gagal karena alasan lain, kembalikan agregat yang baru dihitung.
+  return NextResponse.json({ configured: true, status: 'ok', segments: stored ?? segments });
 }
