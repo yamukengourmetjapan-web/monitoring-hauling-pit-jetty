@@ -66,6 +66,14 @@ export const VENDORS = ['PT.BPH', 'PT.BBP', 'PT.MAS', 'PT.LHL'] as const;
 export const SPEED_LIMITS = { pit: 25, loaded: 40, empty: 50 } as const;
 export const OVERSPEED_MIN_SECONDS = 10; // harus di atas batas >10 detik berturut-turut (anti spike GPS)
 
+// Jenis reminder yang DIDUKUNG generator PDF Surat Peringatan
+// (lib/violation-pdf.ts hanya mengenal OVERWEIGHT / OVERSPEED).
+// Bila migrasi opsional bot/migrations/001_reminder_types.sql dipakai,
+// reminder jenis lain (TARGET_TERTINGGAL, OPEN_LAMA, dll.) tetap tersimpan,
+// tapi tombol "Unduh PDF" disembunyikan untuk jenis itu — PDF akan salah
+// label jenis pelanggaran bila dipaksakan.
+export const PDF_SUPPORTED_REMINDER_TYPES = ['OVERWEIGHT', 'OVERSPEED'] as const;
+
 export const ROLES = {
   admin_pengawas: 'Admin Pengawas',
   checker_pit: 'Checker Pit',

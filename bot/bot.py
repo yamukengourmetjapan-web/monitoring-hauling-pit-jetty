@@ -220,6 +220,20 @@ def tpl_daily_summary(s):
         f"Per vendor: {s['per_vendor']}. Status: {s['status']}."
     )
 
+def tpl_eom_summary(s):
+    """Ringkasan EOM — judul + rentang periode, BUKAN 'RINGKASAN HARIAN'.
+
+    s['tanggal'] berisi rentang periode, mis. '26 Agustus 2026 – 25 September 2026'.
+    Angka berasal dari build_eom_stats() (agregat seluruh periode EOM),
+    bukan dari build_stats() satu hari. Format sama dengan templates.md §9.
+    """
+    return (
+        f"RINGKASAN EOM — periode {s['tanggal']}: total {fmt_ton(s['actual_ton'])} ton dari target "
+        f"{fmt_ton(s['target_ton'])} ton ({s['pct']}%), {s['trips_close']} ritase CLOSE, "
+        f"{s['trips_open']} ritase OPEN, {s['overspeed']} overspeed, {s['overweight']} overweight. "
+        f"Per vendor: {s['per_vendor']}. Status: {s['status']}."
+    )
+
 # ---------------------------------------------------------------------------
 # Akses data: Supabase REST (PostgREST) atau fixture lokal (untuk tes)
 # ---------------------------------------------------------------------------
@@ -621,6 +635,71 @@ def build_stats(data, date_str, now):
         "jam": f"{now.hour:02d}:00",
     }
 
+def build_eom_stats(data, start, end, now):
+    """Statistik agregat SELURUH periode EOM (start s.d. end, inklusif).
+
+    Beda dengan build_stats() yang hanya satu hari: semua angka di sini
+    dijumlahkan dari semua tanggal dalam periode 26–25. Target per tanggal
+    diambil dari daily_targets; tanggal yang belum punya baris SPO memakai
+    settings.daily_target_ton — aturan yang sama seperti day_progress()
+    per hari. Status: ON-TRACK bila total aktual >= total target periode
+    (di akhir periode, target kumulatif = target total periode).
+    """
+    from datetime import timedelta as _td
+    settings = data["_settings"]
+    target_by_date = {str(r.get("tanggal")): float(r.get("target_ton") or 0)
+                      for r in data["daily_targets"]}
+    default_target = float(settings.get("daily_target_ton") or 100)
+    has_spo = False
+    total_target = 0.0
+    d = start
+    while d <= end:
+        if str(d) in target_by_date:
+            has_spo = True
+        total_target += target_by_date.get(str(d), default_target)
+        d += _td(days=1)
+
+    def in_period(trip_date):
+        return str(start) <= str(trip_date or "") <= str(end)
+
+    total = 0.0
+    trips_close = 0
+    ow = 0
+    per_vendor = {}
+    for w in data["weighbridge"]:
+        trip = data["_trip_by_id"].get(str(w.get("trip_id")))
+        if not trip or not in_period(trip.get("trip_date")):
+            continue
+        trips_close += 1
+        total += float(w.get("netto_ton") or 0)
+        v = data["_vendor_by_id"].get(str(trip.get("vendor_id")), "belum ada data")
+        per_vendor[v] = per_vendor.get(v, 0.0) + float(w.get("netto_ton") or 0)
+        dt = data["_dt_by_id"].get(str(trip.get("dt_id")))
+        if dt and float(dt.get("capacity_ton") or 0) > 0 \
+                and float(w.get("netto_ton") or 0) > float(dt.get("capacity_ton")):
+            ow += 1
+    trips_open = sum(1 for t in data["trips"]
+                     if in_period(t.get("trip_date")) and t.get("status") == "OPEN")
+    ov = 0
+    for e in data["overspeed_events"]:
+        ev_dt = parse_iso(e.get("created_at"))
+        if ev_dt is not None and start <= ev_dt.date() <= end:
+            ov += 1
+    pv = ", ".join(f"{k} {fmt_ton(v)} ton" for k, v in sorted(per_vendor.items())) or "belum ada data"
+    pct = round(100.0 * total / total_target, 1) if total_target > 0 else 0
+    return {
+        "tanggal": f"{fmt_tanggal_id(start)} – {fmt_tanggal_id(end)}",
+        "date": str(end),
+        "target_ton": total_target,
+        "target_source": ("SPO (agregat periode EOM)" if has_spo
+                          else "default pengawas (file SPO belum diimpor)"),
+        "actual_ton": total, "pct": f"{pct:,.1f}".replace(",", "X").replace(".", ",").replace("X", "."),
+        "trips_close": trips_close, "trips_open": trips_open,
+        "overspeed": ov, "overweight": ow, "per_vendor": pv,
+        "status": "ON-TRACK" if total >= total_target else "TERTINGGAL",
+        "jam": f"{now.hour:02d}:00",
+    }
+
 def load_system_prompt():
     p = BOT_DIR / "system-prompt.md"
     if p.exists():
@@ -698,7 +777,16 @@ def write_outbox(outbox_dir, now, alert, stats=None, ai_text=None, ai_used=False
     (base.with_suffix(".md")).write_text("\n".join(lines), encoding="utf-8")
     return str(base.with_suffix(".md"))
 
-def send_webhook(alert, stats=None):
+def send_webhook(alert, stats=None, dry_run=False):
+    """Kirim webhook — TIDAK PERNAH bila dry_run (sesuai --dry-run:
+    'jangan tulis reminder ke database, jangan kirim webhook').
+
+    Guard dipasang di fungsi ini (bukan hanya di pemanggil) supaya
+    pemanggil baru yang lupa guard tidak bisa membocorkan webhook
+    saat dry-run. Outbox tetap ditulis oleh pemanggil.
+    """
+    if dry_run:
+        return None
     url = os.environ.get("BOT_WEBHOOK_URL", "").strip()
     if not url:
         return None
@@ -799,43 +887,45 @@ def run_once(store, now, args, state):
     eom_start, eom_end = eom_period_for(date_str)
     want_eom = args.force_summary == "eom" or (
         now.date() == eom_end and now.hour == 19 and now.minute == 0)
+    # Setiap ringkasan membawa stats-nya sendiri: ringkasan harian/shift/
+    # per-jam memakai stats satu hari, ringkasan EOM memakai agregat
+    # seluruh periode (build_eom_stats) — JANGAN dict(stats) satu hari.
     if want_daily and date_str not in state["daily_summary_dates"]:
-        summaries.append(("RINGKASAN_HARIAN", tpl_daily_summary(stats)))
+        summaries.append(("RINGKASAN_HARIAN", tpl_daily_summary(stats), stats))
         state["daily_summary_dates"].append(date_str)
     elif want_shift and date_str not in state["shift_summary_dates"]:
-        summaries.append(("RINGKASAN_SHIFT", tpl_hourly_summary(stats, "RINGKASAN SHIFT")))
+        summaries.append(("RINGKASAN_SHIFT", tpl_hourly_summary(stats, "RINGKASAN SHIFT"), stats))
         state["shift_summary_dates"].append(date_str)
     elif want_hourly:
-        summaries.append(("RINGKASAN_PER_JAM", tpl_hourly_summary(stats)))
+        summaries.append(("RINGKASAN_PER_JAM", tpl_hourly_summary(stats), stats))
     if want_eom and str(eom_start) not in state["eom_summary_periods"]:
-        eom_stats = dict(stats)
-        eom_stats["tanggal"] = f"{fmt_tanggal_id(eom_start)} – {fmt_tanggal_id(eom_end)}"
-        summaries.append(("RINGKASAN_EOM", tpl_daily_summary(eom_stats)))
+        eom_stats = build_eom_stats(data, eom_start, eom_end, now)
+        summaries.append(("RINGKASAN_EOM", tpl_eom_summary(eom_stats), eom_stats))
         state["eom_summary_periods"].append(str(eom_start))
 
     # --- AI hanya merangkai kalimat ringkasan (opsional, ada fallback) ---
     ai_used_global = False
-    for kind, text in summaries:
+    for kind, text, summary_stats in summaries:
         ai_text, ai_note = (None, "AI dimatikan (--no-ai)") if args.no_ai else ai_compose(
-            kind, stats, system_prompt)
+            kind, summary_stats, system_prompt)
         alert = {"kind": kind, "severity": "info", "message": text,
                  "dedupe_key": f"summary:{kind}:{date_str}:{now.hour:02d}",
                  "write_reminder": False, "reminder_type": None}
         if ai_text:
             ai_used_global = True
-        write_outbox(args.outbox, now, alert, stats=stats, ai_text=ai_text,
+        write_outbox(args.outbox, now, alert, stats=summary_stats, ai_text=ai_text,
                      ai_used=bool(ai_text), ai_note=ai_note or "",
                      dry_run=args.dry_run)
-        send_webhook(alert, stats)
+        send_webhook(alert, summary_stats, dry_run=args.dry_run)
 
     # --- tulis outbox + webhook untuk tiap alert baru ---
     for a in new_alerts:
         write_outbox(args.outbox, now, a, dry_run=args.dry_run,
                      would_write_db=bool(a.get("_would_write_db")))
-        send_webhook(a)
+        send_webhook(a, dry_run=args.dry_run)
         print(f"  [{a['kind']}] {a['message']}")
 
-    for kind, text in summaries:
+    for kind, text, _summary_stats in summaries:
         print(f"  [{kind}] {text[:160]}...")
     if skipped:
         print(f"  (dilewati karena sudah pernah dikirim: {len(skipped)} alert)")

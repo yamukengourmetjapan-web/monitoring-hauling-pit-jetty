@@ -32,7 +32,11 @@ export default function TimbanganPage() {
     e.preventDefault(); setErrors([]); setOk('');
     if (brutoNum == null) { setErrors(['BRUTO tidak valid — pakai koma (,) untuk desimal, contoh: 46,02 ton.']); return; }
     if (taraNum == null) { setErrors(['TARA tidak valid — pakai koma (,) untuk desimal, contoh: 15,53 ton.']); return; }
-    const payload = { ...form, bruto_ton: brutoNum, tara_ton: taraNum, weighed_at: form.weighed_at ? new Date(form.weighed_at).toISOString() : '' };
+    // Jam timbang: input datetime-local 'YYYY-MM-DDTHH:mm' adalah jam WIB —
+    // tempel offset +07:00 eksplisit (pola yang sama di lib/store.ts).
+    // JANGAN new Date(...).toISOString(): itu memakai jam lokal browser dan
+    // menggeser jam timbang bila browser tidak di WIB.
+    const payload = { ...form, bruto_ton: brutoNum, tara_ton: taraNum, weighed_at: form.weighed_at ? `${form.weighed_at}:00+07:00` : '' };
     const errs = validateWeighbridgeForm(payload);
     if (errs.length) { setErrors(errs); return; }
     setBusy(true);

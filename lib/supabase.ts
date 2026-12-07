@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { Role } from './types';
 
 // Semua kredensial HANYA dari environment variable.
 // User sudah punya project Supabase sendiri — jangan hardcode URL/key apa pun di sini.
@@ -63,6 +64,52 @@ export async function isCronOrSession(req: Request): Promise<boolean> {
   const cronSecret = process.env.CRON_SECRET;
   if (cronSecret && bearer && bearer === cronSecret) return true;
   return (await getRequestUser(req)) !== null;
+}
+
+/**
+ * Peran (role) user login dari tabel profiles — dibaca dengan service_role
+ * (melewati RLS) berdasarkan id user dari token sesi. Null bila tidak ada
+ * token valid ATAU baris profiles-nya tidak ditemukan / tidak terbaca.
+ */
+export async function getRequestUserRole(req: Request): Promise<Role | null> {
+  const user = await getRequestUser(req);
+  if (!user) return null;
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+  try {
+    const { data } = await admin.from('profiles').select('role').eq('id', user.id).maybeSingle();
+    const role = (data as { role?: unknown } | null)?.role;
+    return role === 'admin_pengawas' || role === 'checker_pit' || role === 'checker_timbangan' || role === 'pm'
+      ? (role as Role)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Otorisasi KHUSUS pemicu tulis (GET /api/gps-poll, POST /api/road-segments):
+ * hanya CRON_SECRET atau Admin Pengawas. PM dan checker hanya boleh membaca
+ * (GET gps-positions / road-segments / pdf tetap butuh login, tapi tidak
+ * memicu tulis) — sesuai peran di README (pm = view-only).
+ *
+ * Fallback yang disengaja: bila peran TIDAK terbaca (baris profiles belum
+ * dibuat untuk user itu — padahal akun dibuat admin, lalu peran diisi di
+ * tabel profiles), sesi login tetap diizinkan supaya Admin Pengawas yang sah
+ * tidak terblokir oleh data profil yang belum lengkap. Yang DITOLAK hanya
+ * peran yang TERBACA sebagai pm/checker. Bila nanti semua akun dijamin punya
+ * baris profiles, fallback ini bisa diperketat jadi tolak-bila-tak-dikenal.
+ */
+export async function isCronOrAdmin(req: Request): Promise<boolean> {
+  const h = req.headers.get('authorization') ?? req.headers.get('Authorization');
+  const bearer = h?.startsWith('Bearer ') ? h.slice('Bearer '.length).trim() : null;
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret && bearer && bearer === cronSecret) return true;
+  const user = await getRequestUser(req);
+  if (!user) return false;
+  const role = await getRequestUserRole(req);
+  if (role === null) return true; // peran tak terbaca: jangan blokir admin yang sah (lihat komentar di atas)
+  return role === 'admin_pengawas';
 }
 
 /** Respons 401 standar untuk API route yang butuh sesi login. */

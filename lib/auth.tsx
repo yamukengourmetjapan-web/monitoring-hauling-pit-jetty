@@ -46,6 +46,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (user) {
         const { data: prof } = await sb.from('profiles').select('role').eq('id', user.id).single();
         if (prof?.role) setRole(prof.role as Role);
+      } else {
+        // Sesi berakhir/null (logout / token kedaluwarsa): reset peran ke
+        // 'pm' (lihat saja) — jangan biarkan peran checker/admin sebelumnya
+        // menempel dan membuka form input untuk pengunjung berikutnya.
+        setRole('pm');
       }
     });
     return () => sub.subscription.unsubscribe();

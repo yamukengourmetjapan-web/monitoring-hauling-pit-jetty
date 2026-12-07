@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
-import { getSupabaseAdmin, isCronOrSession } from '../../../lib/supabase';
+import { getSupabaseAdmin, isCronOrAdmin } from '../../../lib/supabase';
 import { parseLocationsPayload, zoneForPosition, type GpsRawPosition } from '../../../lib/gps';
 import { SPEED_LIMITS, OVERSPEED_MIN_SECONDS } from '../../../lib/constants';
 
-// Polling GPS gpsserver.id — dijadwalkan cron tiap menit (vercel.json — hanya jalan di Vercel; di Netlify dipicu dari luar/manual)
-// dan bisa dipanggil manual dari halaman Pengaturan.
-// Auth (B1): header Authorization: Bearer <CRON_SECRET> (cron resmi
-// mengirim ini otomatis bila env CRON_SECRET diset) ATAU Bearer token sesi
-// Supabase yang valid (tombol manual di dashboard). Tanpa keduanya -> 401.
+// Polling GPS gpsserver.id — dijadwalkan dari luar/manual (cron eksternal
+// tiap menit, atau tombol "Poll GPS sekarang" di Pengaturan) — BUKAN dari
+// halaman dashboard (dashboard hanya membaca status terakhir, lihat app/page.tsx).
+// Auth: header Authorization: Bearer <CRON_SECRET> (cron resmi) ATAU sesi
+// login ADMIN PENGAWAS (tombol manual di Pengaturan). PM/checker hanya boleh
+// membaca — pemicu tulis ini ditolak untuk mereka (isCronOrAdmin).
 // WAJIB isi CRON_SECRET di Netlify > Site settings > Environment variables,
 // kalau tidak cron tiap menit akan 401.
 // Tanpa GPS_API_KEY -> status "not_configured", TIDAK mengarang data posisi.
@@ -21,14 +22,16 @@ async function logPoll(status: string, positions: number, overspeed: number, mes
 
 export async function GET(req: Request) {
   // ---------- 0. Auth ----------
-  if (!(await isCronOrSession(req))) {
+  // Pemicu tulis: hanya CRON_SECRET atau Admin Pengawas (isCronOrAdmin).
+  // PM/checker -> 403 (mereka hanya boleh membaca posisi/segmen/PDF).
+  if (!(await isCronOrAdmin(req))) {
     return NextResponse.json(
       {
         status: 'unauthorized',
         positions_saved: 0,
         overspeed_detected: 0,
         message:
-          'Tidak diizinkan: /api/gps-poll butuh header Authorization Bearer <CRON_SECRET> (cron resmi) atau token sesi login Supabase (tombol manual di Pengaturan).',
+          'Tidak diizinkan: /api/gps-poll hanya boleh dipicu cron resmi (Bearer <CRON_SECRET>) atau Admin Pengawas (tombol manual di Pengaturan). PM/checker hanya boleh membaca.',
       },
       { status: 401 },
     );
@@ -96,7 +99,12 @@ export async function GET(req: Request) {
         const prevSpeed = prevRow.speed_kmh;
         const prevTime = prevRow.recorded_at;
         const gapS = prevTime ? (new Date(p.time_utc).getTime() - new Date(prevTime).getTime()) / 1000 : 999;
-        if (prevSpeed != null && Number(prevSpeed) > zone.limit_kmh && gapS <= 60) {
+        // Syarat gapS > 0 (dan <= 60): bila truk hilang sinyal, gpsserver.id
+        // mengembalikan timestamp yang SAMA berulang (gapS = 0) pada
+        // kecepatan terakhir yang masih di atas batas — tanpa syarat ini
+        // tiap putaran poll membuat reminder OVERSPEED baru dari posisi
+        // yang sama. gapS == 0 berarti "bukan posisi baru", lewati.
+        if (prevSpeed != null && Number(prevSpeed) > zone.limit_kmh && gapS > 0 && gapS <= 60) {
           const duration = Math.max(OVERSPEED_MIN_SECONDS + 1, Math.round(gapS));
           // (B6) Simpan event dulu, ambil id-nya, lalu tautkan reminder ke
           // event itu via reminders.overspeed_event_id (migrasi 003) —

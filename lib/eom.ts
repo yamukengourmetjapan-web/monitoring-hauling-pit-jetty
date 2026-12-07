@@ -1,10 +1,34 @@
 // Periode EOM (End of Month) tambang: tanggal 26 sampai 25 bulan berikutnya.
 // BUKAN bulan kalender (1-31). Contoh: EOM Desember 2026 = 26 Nov 2026 s.d. 25 Des 2026.
+//
+// WAKTU: semua hitungan di sini memakai KOMPONEN KALENDER (tahun/bulan/
+// tanggal sebagai integer), BUKAN objek Date yang diparse dari string
+// ber-offset — supaya hasilnya sama di zona waktu mesin apa pun.
+// Dulu: new Date('2026-11-26T00:00:00+07:00') lalu .getDate() — dengan
+// TZ=UTC itu dibaca 25 Nov 2026 17:00 UTC sehingga periode mundur sebulan.
 export function eomPeriodStart(d: Date | string): Date {
-  const date = typeof d === 'string' ? new Date(d + 'T00:00:00+07:00') : new Date(d);
-  const y = date.getFullYear();
-  const m = date.getMonth();
-  const day = date.getDate();
+  let y: number;
+  let m: number; // 0-11
+  let day: number;
+  if (typeof d === 'string') {
+    // 'YYYY-MM-DD' (atau diawali itu) -> parse komponennya langsung.
+    const mch = d.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (mch) {
+      y = Number(mch[1]);
+      m = Number(mch[2]) - 1;
+      day = Number(mch[3]);
+    } else {
+      // String tanggal bentuk lain (fallback): pakai komponen lokal Date.
+      const dt = new Date(d);
+      y = dt.getFullYear();
+      m = dt.getMonth();
+      day = dt.getDate();
+    }
+  } else {
+    y = d.getFullYear();
+    m = d.getMonth();
+    day = d.getDate();
+  }
   if (day >= 26) return new Date(y, m, 26);
   return new Date(y, m - 1, 26);
 }

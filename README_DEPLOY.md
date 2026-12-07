@@ -1,4 +1,4 @@
-# Monitoring Hauling Pit → Jetty — Panduan Deploy (Vercel + Supabase)
+# Monitoring Hauling Pit → Jetty — Panduan Deploy (Netlify + Supabase)
 
 Aplikasi web realtime untuk PT Lautan Hutan Lestari, Hauling to Jetty, Pit Durian, Site Tangucin.
 Checker Pit input ritase → Checker Jembatan Timbang input BRUTO/TARA (NETTO otomatis, ritase CLOSE) →
@@ -38,6 +38,11 @@ dashboard produksi realtime, reminder overweight/overspeed, Peta Live GPS, segme
 3. Buka file `supabase/schema.sql` di repo ini → salin **seluruh isinya** → paste ke SQL Editor → **Run**.
    - Ini membuat semua tabel (profiles, master_*, trips, weighbridge, overspeed_events, reminders, violation_letters, daily_targets, gps_positions, road_segments, poll_log, settings), trigger (NETTO otomatis men-CLOSE ritase + reminder OVERWEIGHT, normalisasi Nomor Surat Jalan), dan RLS (aturan per peran).
    - Kalau tabel `settings`/`master_dt` sudah ada dari percobaan sebelumnya, schema berisi `add column if not exists` untuk kolom baru (imei, jam kerja) — aman dijalankan ulang.
+   - **Urutan eksekusi SQL (deploy baru) — JANGAN dibalik:**
+     1. `supabase/schema.sql` — skema dasar. Sudah memuat 5 kolom skor ROADIQ di `road_segments` (priority_score, median_anomaly_score, observation_count, confidence, geometry) + `segment_key` + index non-partial, jadi deploy baru dari file ini saja sudah lengkap.
+     2. `supabase/migrations/002_roadiq_segments.sql` — kolom ROADIQ + index segment_key (partial). Idempotent (`if not exists`): untuk DB lama yang dibuat dari schema.sql lama, migrasi ini yang menambahkan kolomnya; untuk DB baru (schema.sql sudah berisi kolomnya) migrasi ini tidak mengubah apa-apa.
+     3. `supabase/migrations/003_fix_grants_rls.sql` — GRANT + RLS + index segment_key non-partial + kolom `reminders.overspeed_event_id`. Idempotent; WAJIB dijalankan setelah 002.
+     - Sampai 002/003 diterapkan, endpoint tetap jalan dengan degrade gracefully (segmen tidak tersimpan, agregat tetap dihitung; lihat `segments_note` di respons API) — jangan klaim migrasi sudah diterapkan bila belum dijalankan manual di SQL Editor.
 4. Masih di SQL Editor → **New query** → salin seluruh `supabase/seed.sql` → **Run**.
    - Ini mengisi master data: vendor PT.BPH/PT.BBP/PT.MAS/PT.LHL, excavator CEK-67 (PC 300) & CEK-62 (PC 200), 27 seam + 4 quality + **40 kombinasi seam+quality yang valid** (dari AKTUAL SAMPLING), driver, DT, dan **5 ritase CONTOH + 1 ritase OPEN** dari Daily 26 Agt 2026 (ditandai `is_seed = true`).
    - **Nomor Surat Jalan dijamin unik**: unique constraint + unique index + trigger normalisasi (trim + UPPERCASE). Duplikat ditolak di form, di server, dan di database — checker tidak bisa lolos dengan spasi/huruf kecil.
@@ -62,7 +67,7 @@ dashboard produksi realtime, reminder overweight/overspeed, Peta Live GPS, segme
    - `GPS_API_BASE_URL` — (opsional) default `https://gpsserver.id/api/api.php`
    - `CRON_SECRET` — string acak panjang (untuk melindungi `/api/gps-poll`)
 4. **Deploy**. Netlify memberi URL, misal `https://monitoring-hauling-pit-jetty.netlify.app`.
-   - Catatan: `vercel.json` di repo ini TIDAK jalan di Netlify (cron Vercel saja) — polling GPS dijadwalkan dari luar atau dipicu manual dari halaman Pengaturan → "Poll GPS sekarang". GPS saat ini digantikan ROADIQ (upload tiap 30 menit dari HP DT).
+   - Catatan: `vercel.json` SUDAH DIHAPUS dari repo (Vercel ditinggalkan 7 Des 2026) — polling GPS dijadwalkan dari luar atau dipicu manual dari halaman Pengaturan → "Poll GPS sekarang". GPS saat ini digantikan ROADIQ (upload tiap 30 menit dari HP DT).
 
 ### Opsi B — via Netlify CLI
 ```bash
@@ -107,7 +112,7 @@ npm run build                # cek build lolos
 
 1. **Master Data** — periksa DT, kapasitas, dan isi **IMEI tracker gpsserver.id** tiap DT (tanpa IMEI yang benar, DT tidak muncul di Peta Live). Tambah DT/driver baru bila perlu.
 2. **Pengaturan** — ubah bila perlu: **target harian (default 100 ton)**, jam kerja (default 06:00–18:00 WIB), batas kecepatan (Pit 25 / bermuatan 40 / kosong 50 km/jam), dan **koordinat Pit & Jetty hasil survei** (titik acuan Tangucin lat -1,1378 lon 114,5815 BUKAN koordinat Pit/Jetty).
-3. **GPS** — isi `GPS_API_KEY` di Vercel (langkah 3), redeploy, lalu tes di Pengaturan → "Poll GPS sekarang". Status `not_configured` = key belum diisi; aplikasi tidak mengarang posisi.
+3. **GPS** — isi `GPS_API_KEY` di Netlify (langkah 3), redeploy, lalu tes di Pengaturan → "Poll GPS sekarang". Status `not_configured` = key belum diisi; aplikasi tidak mengarang posisi.
 4. **Hapus data contoh** bila sudah masuk produksi:
    ```sql
    delete from public.weighbridge where trip_id in (select id from public.trips where is_seed = true);
@@ -143,7 +148,7 @@ Setiap reminder OVERWEIGHT/OVERSPEED bisa diunduh sebagai **PDF "Surat Peringata
 - **Surat ditujukan kepada DRIVER** (tembusan: pengawas hauling vendor) — **BUKAN kepada HSE**.
 - Isi PDF: kop PT Lautan Hutan Lestari / Hauling Pit-Jetty, nomor surat + tanggal, nama driver (sesuai docket), Nomor DT, vendor hauling, Nomor Surat Jalan, seam/quality, detail pelanggaran (jenis Overspeed/Overweight, batas vs aktual, selisih), detail lokasi (zona Pit/Jetty/segmen jalan, koordinat GPS bila ada, posisi di koridor Pit-Jetty), waktu kejadian (tanggal + jam WIB), riwayat pelanggaran driver itu, tindakan yang diminta, dan kolom tanda tangan driver + pengawas. Bahasa Indonesia, angka format Indonesia (koma desimal, ton).
 - PDF yang diterbitkan dicatat di tabel `violation_letters` (satu surat per reminder; `schema.sql` sudah berisi tabel + RLS-nya).
-- Library: `pdfkit` (JavaScript murni, aman di Vercel serverless; font Helvetica built-in).
+- Library: `pdfkit` (JavaScript murni, aman di serverless Netlify; font Helvetica built-in).
 - Uji: `npm run test:pdf` — menghasilkan 2 PDF contoh di `/tmp` dan memeriksa isinya dengan `pdftotext`.
 
 ## 7. Cara kerja harian
@@ -196,7 +201,6 @@ monitoring-hauling-deploy/
 │        validation.ts (validasi form + normalisasi Surat Jalan)
 │        auth.tsx, supabase.ts (env saja, tanpa hardcode), types.ts
 ├── supabase/  schema.sql (termasuk tabel violation_letters + daily_targets target >= 0), seed.sql
-├── vercel.json  (cron /api/gps-poll tiap menit — HANYA jalan di Vercel, tidak aktif di Netlify)
 ├── package.json, next.config.js, tsconfig.json
 ├── .env.example, .gitignore
 └── README_DEPLOY.md (file ini)
@@ -204,11 +208,11 @@ monitoring-hauling-deploy/
 
 ## 8. Batasan yang jujur
 
-- **Timbangan langsung (RS232/USB/LAN) tidak bisa dari cloud Vercel.** Timbangan di site tetap diinput lewat form Checker Timbangan (BRUTO/TARA, NETTO otomatis) sampai ada gateway kecil di PC timbangan yang mengirim hasil timbang ke API aplikasi ini. Jalur itu sudah disiapkan (tabel `weighbridge` + trigger CLOSE).
+- **Timbangan langsung (RS232/USB/LAN) tidak bisa dari cloud (Netlify).** Timbangan di site tetap diinput lewat form Checker Timbangan (BRUTO/TARA, NETTO otomatis) sampai ada gateway kecil di PC timbangan yang mengirim hasil timbang ke API aplikasi ini. Jalur itu sudah disiapkan (tabel `weighbridge` + trigger CLOSE).
 - **GPS saja tidak mendeteksi lubang.** Segmen jalan mengukur kecepatan rata-rata & berhenti (proxy prioritas perbaikan). Skor getaran sebenarnya butuh accelerometer (misal HP ROADIQ di 1–2 truk contoh).
 - **HTTP API gpsserver.id v1.20 berstatus legacy** di changelog GPS-Server 4.35 — bila vendor merilis API 2.0, cukup ubah `lib/gps.ts` + `app/api/gps-poll/route.ts` (satu tempat).
 - **Mode demo:** bila env Supabase kosong, aplikasi jalan dengan data contoh + localStorage (banner kuning "Mode demo"). Data demo hilang bila browser dibersihkan — bukan pengganti database.
-- **Free tier:** Vercel Hobby + Supabase Free cukup untuk pemakaian ini; perhatikan batas (cron, baris database, bandwidth) bila ritase/GPS membesar.
+- **Free tier:** Netlify Free + Supabase Free cukup untuk pemakaian ini; perhatikan batas (baris database, bandwidth) bila ritase/GPS membesar.
 
 ## 9. Bot Pemantau (folder `bot/`)
 
@@ -224,10 +228,10 @@ untuk arsitektur lengkap.
 
 | Gejala | Periksa |
 |---|---|
-| Dashboard kosong / banner demo | Env Supabase belum diisi di Vercel (atau belum redeploy setelah isi env). |
+| Dashboard kosong / banner demo | Env Supabase belum diisi di Netlify (atau belum redeploy setelah isi env). |
 | Login gagal | User dibuat di Auth? Baris `profiles` dengan role sudah diisi? |
 | "Surat Jalan sudah dipakai" | Benar — nomor itu sudah ada (cek ritase di Dashboard). Pakai nomor baru; jangan input dua kali. |
-| GPS "not_configured" | `GPS_API_KEY` belum diisi di Vercel, atau belum redeploy. |
+| GPS "not_configured" | `GPS_API_KEY` belum diisi di Netlify, atau belum redeploy. |
 | GPS terhubung tapi peta kosong | Mapping IMEI → DT di Master Data belum diisi; atau tracker belum mengirim posisi (cek GSM di Pit). |
 | Segmen jalan kosong | Koordinat Pit belum diisi di Pengaturan, atau belum ada data `gps_positions`. |
-| Build gagal di Vercel | Jalankan `npm run build` lokal; pastikan Node ≥ 18. |
+| Build gagal di Netlify | Jalankan `npm run build` lokal; pastikan Node ≥ 18. |

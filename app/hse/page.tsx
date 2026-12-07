@@ -1,10 +1,16 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { loadReminders, loadOverspeed, markReminder, type ReminderView } from '../../lib/store';
-import { SPEED_LIMITS } from '../../lib/constants';
+import { SPEED_LIMITS, PDF_SUPPORTED_REMINDER_TYPES } from '../../lib/constants';
 import { fetchWithAuth } from '../../lib/supabase';
+import { useAuth } from '../../lib/auth';
+import { segmentRangeLabel, formatAvgSpeed } from '../../lib/segments';
 
 export default function HsePage() {
+  const { role } = useAuth();
+  // Hitung segmen = operasi TULIS (POST /api/road-segments) — hanya Admin
+  // Pengawas (API menolak pm/checker dengan 401, lihat lib/supabase.ts).
+  const isAdmin = role === 'admin_pengawas';
   const [reminders, setReminders] = useState<ReminderView[]>([]);
   const [overspeed, setOverspeed] = useState<any[]>([]);
   const [segments, setSegments] = useState<any[]>([]);
@@ -77,7 +83,11 @@ export default function HsePage() {
             <span className={`badge ${r.status === 'BARU' ? 'baru' : r.status === 'DIBACA' ? 'dibaca' : 'tindak'}`}>{r.type} · {r.status}</span>
             <p style={{ margin: '8px 0' }}>{r.message}</p>
             <p className="muted">{r.dt_code} · {r.driver} · {r.vendor} · {new Date(r.created_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB</p>
-            <button className="btn small" onClick={() => void downloadPdf(r)} disabled={pdfBusyId === r.id}>{pdfBusyId === r.id ? 'Mengunduh…' : 'Unduh PDF Surat Peringatan'}</button>{' '}
+            {(PDF_SUPPORTED_REMINDER_TYPES as readonly string[]).includes(r.type) ? (
+              <button className="btn small" onClick={() => void downloadPdf(r)} disabled={pdfBusyId === r.id}>{pdfBusyId === r.id ? 'Mengunduh…' : 'Unduh PDF Surat Peringatan'}</button>
+            ) : (
+              <span className="muted">Surat PDF tidak tersedia untuk reminder jenis {r.type} (hanya OVERWEIGHT dan OVERSPEED).</span>
+            )}{' '}
             <button className="btn small secondary" onClick={() => void mark(r.id, 'DIBACA')}>Tandai dibaca</button>{' '}
             <button className="btn small" onClick={() => void mark(r.id, 'DITINDAKLANJUTI')}>Tandai ditindaklanjuti</button>
           </div>
@@ -94,14 +104,15 @@ export default function HsePage() {
       </div>
 
       <div className="card">
-        <h2>Segmen jalan (ala RoadIQ, per 100 m koridor Pit–Jetty)</h2>
-        <p className="muted">GPS saja TIDAK mendeteksi lubang. Yang diukur: kecepatan rata-rata, jumlah berhenti, dan hotspot lambat — proxy prioritas perbaikan jalan. Perlu accelerometer (misal HP ROADIQ di 1–2 truk contoh) untuk skor getaran per segmen yang sebenarnya.</p>
-        <button className="btn secondary" onClick={() => void loadSegments()}>Hitung segmen dari data GPS</button>
+        <h2>Segmen jalan (ala RoadIQ, koridor Pit–Jetty)</h2>
+        <p className="muted">GPS saja TIDAK mendeteksi lubang. Yang diukur: kecepatan rata-rata, jumlah berhenti, dan hotspot lambat — proxy prioritas perbaikan jalan. Perlu accelerometer (misal HP ROADIQ di 1–2 truk contoh) untuk skor getaran per segmen yang sebenarnya. Segmen GPS = 100 m; segmen ROADIQ = 20 m.</p>
+        <button className="btn secondary" onClick={() => void loadSegments()} disabled={!isAdmin}>Hitung segmen dari data GPS</button>
+        {!isAdmin && <p className="muted">Hanya Admin Pengawas yang boleh menghitung segmen (operasi tulis). Peran kamu ({role}) hanya boleh membaca.</p>}
         {segMsg && <p className="muted">{segMsg}</p>}
         {segments.length > 0 && (
           <table><thead><tr><th>Segmen</th><th>Jarak dari Pit</th><th>Kecepatan rata-rata</th><th>Berhenti</th><th>Sampel</th></tr></thead>
           <tbody>{segments.map((s: any) => (
-            <tr key={s.segment_key ?? `gps:${s.segment_no}`}><td>Segmen {s.segment_no}</td><td>{s.distance_from_pit_m}–{s.distance_from_pit_m + 100} m</td><td>{s.avg_speed_kmh} km/jam</td><td>{s.stop_count}</td><td>{s.sample_count}</td></tr>
+            <tr key={s.segment_key ?? `gps:${s.segment_no}`}><td>Segmen {s.segment_no}</td><td>{segmentRangeLabel(s)}</td><td>{formatAvgSpeed(s.avg_speed_kmh)}</td><td>{s.stop_count ?? '—'}</td><td>{s.sample_count ?? s.observation_count ?? '—'}</td></tr>
           ))}</tbody></table>
         )}
       </div>

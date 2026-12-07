@@ -87,9 +87,14 @@ kerja berakhir (default 18:00 WIB).
 
 ```
 RINGKASAN EOM — periode {awal} – {akhir}: total {aktual} ton dari target
-{target} ton ({persen}%), {close} ritase CLOSE, {overspeed} overspeed,
-{overweight} overweight. Per vendor: {per_vendor}. Status: {status}.
+{target} ton ({persen}%), {close} ritase CLOSE, {open} ritase OPEN,
+{overspeed} overspeed, {overweight} overweight. Per vendor: {per_vendor}.
+Status: {status}.
 ```
+
+Angka EOM adalah AGREGAT seluruh periode 26–25 (fungsi `build_eom_stats()`
+di `bot.py`), bukan angka satu hari. Judulnya "RINGKASAN EOM", bukan
+"RINGKASAN HARIAN".
 
 ## 10. Jawaban PM — "produksi hari ini berapa?"
 

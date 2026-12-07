@@ -3,7 +3,7 @@
 // vendor) — BUKAN kepada HSE. HSE hanya memantau daftar reminder; yang
 // menerima peringatan adalah driver yang melakukan pelanggaran.
 // Dipakai library pdfkit (JavaScript murni, tanpa dependensi native —
-// aman jalan di Vercel serverless). Font built-in Helvetica (Latin).
+// aman jalan di serverless Netlify). Font built-in Helvetica (Latin).
 // Bahasa Indonesia, angka format Indonesia (koma desimal, ton).
 import PDFDocument from 'pdfkit';
 

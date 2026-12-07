@@ -8,7 +8,7 @@
 // Mode demo (Supabase belum dikonfigurasi): PDF dibuat dari data contoh seed.
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin, getRequestUser } from '../../../../../lib/supabase';
-import { todayWIBISO } from '../../../../../lib/constants';
+import { todayWIBISO, PDF_SUPPORTED_REMINDER_TYPES } from '../../../../../lib/constants';
 import {
   buildViolationPdfBuffer, letterNoFor,
   type ViolationPdfData, type ViolationHistoryItem,
@@ -53,6 +53,12 @@ export async function GET(req: Request, ctx: { params: { id: string } }) {
     // ---------- Mode demo: data contoh ----------
     const rem: any = DEMO_REMINDERS.find((r: any) => r.id === id);
     if (!rem) return NextResponse.json({ error: `Reminder ${id} tidak ditemukan (mode demo).` }, { status: 404 });
+    // PDF hanya mendukung OVERWEIGHT / OVERSPEED — jenis lain (mis. dari
+    // migrasi opsional 001_reminder_types.sql) tidak boleh dipaksakan jadi
+    // surat pelanggaran: label jenisnya akan salah.
+    if (!(PDF_SUPPORTED_REMINDER_TYPES as readonly string[]).includes(rem.type)) {
+      return NextResponse.json({ error: `Surat PDF tidak tersedia untuk reminder jenis ${rem.type} (hanya OVERWEIGHT dan OVERSPEED).` }, { status: 400 });
+    }
     const trip: any = DEMO_TRIPS.find((t: any) => t.surat_jalan && rem.message.includes(t.surat_jalan)) ?? DEMO_TRIPS[0];
     const os: any = rem.type === 'OVERSPEED' ? DEMO_OVERSPEED[0] : null;
     letterNo = letterNoFor(rem.type, rem.created_at, rem.id);
@@ -74,7 +80,12 @@ export async function GET(req: Request, ctx: { params: { id: string } }) {
         ? `+${fmtTon(Math.max(0, Number(trip?.netto_ton ?? 0) - Number(trip?.dt_capacity_ton ?? 0)))}`
         : `+${Math.max(0, Number(os?.speed_kmh ?? 0) - Number(os?.limit_kmh ?? 0))} km/jam`,
       zona: os?.zone ?? 'Jetty (area timbang)',
-      lokasi_detail: os?.location ?? `Jembatan Timbang ${trip?.tempat_timbang ?? 'WB1'} — Jetty`,
+      // OVERSPEED tanpa event tertaut: JANGAN mengarang lokasi timbangan —
+      // "Lokasi tidak tercatat" lebih jujur daripada "Jembatan Timbang WB1".
+      // OVERWEIGHT memang kejadiannya di timbangan, jadi lokasi timbang sah.
+      lokasi_detail: rem.type === 'OVERWEIGHT'
+        ? `Jembatan Timbang ${trip?.tempat_timbang ?? 'WB1'} — Jetty`
+        : (os?.location ?? 'Lokasi tidak tercatat'),
       koordinat: null,
       koridor_km: null,
       waktu_kejadian: rem.created_at,
@@ -87,6 +98,10 @@ export async function GET(req: Request, ctx: { params: { id: string } }) {
     // ---------- Mode Supabase ----------
     const { data: rem, error } = await admin.from('reminders').select('*').eq('id', id).single();
     if (error || !rem) return NextResponse.json({ error: `Reminder ${id} tidak ditemukan.` }, { status: 404 });
+    // PDF hanya mendukung OVERWEIGHT / OVERSPEED (lihat komentar di atas).
+    if (!(PDF_SUPPORTED_REMINDER_TYPES as readonly string[]).includes(rem.type)) {
+      return NextResponse.json({ error: `Surat PDF tidak tersedia untuk reminder jenis ${rem.type} (hanya OVERWEIGHT dan OVERSPEED).` }, { status: 400 });
+    }
 
     letterNo = letterNoFor(rem.type, rem.created_at, rem.id);
 
@@ -117,13 +132,22 @@ export async function GET(req: Request, ctx: { params: { id: string } }) {
     // (driver_name null) dari semua DT. Riwayat per-DT tetap bisa berisi
     // beberapa driver, tapi itu riwayat kendaraan yang sama — bukan campur
     // antar DT.
+    // DEDUPE: satu event overspeed = satu hitungan. Event yang sudah punya
+    // reminder (h1) JANGAN dihitung lagi dari overspeed_events (h2), dan
+    // event yang sedang disurati (rem.overspeed_event_id) DIKECUALIKAN —
+    // sebelumnya kejadian itu ikut dihitung sebagai "pelanggaran sebelumnya".
     const hist: any[] = [];
-    const h1 = await admin.from('reminders').select('created_at,type,message')
+    const h1 = await admin.from('reminders').select('created_at,type,message,overspeed_event_id')
       .eq('dt_code', rem.dt_code).neq('id', id).order('created_at', { ascending: false }).limit(10);
     hist.push(...(h1.data ?? []));
-    const h2 = await admin.from('overspeed_events').select('created_at,speed_kmh,limit_kmh,zone')
-      .eq('dt_code', rem.dt_code).order('created_at', { ascending: false }).limit(5);
+    const linkedEventIds = new Set<string>(
+      (h1.data ?? []).map((r: any) => r.overspeed_event_id).filter((x: unknown): x is string => typeof x === 'string' && x !== ''),
+    );
+    if (typeof rem.overspeed_event_id === 'string' && rem.overspeed_event_id) linkedEventIds.add(rem.overspeed_event_id);
+    const h2 = await admin.from('overspeed_events').select('id,created_at,speed_kmh,limit_kmh,zone')
+      .eq('dt_code', rem.dt_code).order('created_at', { ascending: false }).limit(10);
     for (const e of h2.data ?? []) {
+      if (linkedEventIds.has(e.id)) continue; // sudah terhitung lewat remindernya
       hist.push({ created_at: e.created_at, type: 'OVERSPEED', message: `${e.speed_kmh} km/jam di zona ${e.zone} (batas ${e.limit_kmh} km/jam)` });
     }
     hist.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
@@ -150,7 +174,11 @@ export async function GET(req: Request, ctx: { params: { id: string } }) {
       aktual: rem.type === 'OVERWEIGHT' ? fmtTon(netto) : noLinkedEvent ? '—' : `${speed} km/jam`,
       selisih: rem.type === 'OVERWEIGHT' ? `+${fmtTon(Math.max(0, netto - capacity))}` : noLinkedEvent ? '—' : `+${Math.max(0, speed - limit)} km/jam`,
       zona: os?.zone ?? (rem.type === 'OVERWEIGHT' ? 'Jetty (area timbang)' : '—'),
-      lokasi_detail: os?.location ?? `Jembatan Timbang ${wb?.tempat_timbang ?? 'WB1'} — Jetty`,
+      // OVERSPEED tanpa event tertaut: JANGAN mengarang lokasi timbangan.
+      // OVERWEIGHT memang kejadiannya di timbangan, jadi lokasi timbang sah.
+      lokasi_detail: rem.type === 'OVERWEIGHT'
+        ? `Jembatan Timbang ${wb?.tempat_timbang ?? 'WB1'} — Jetty`
+        : (os?.location ?? 'Lokasi tidak tercatat'),
       koordinat: os?.location ?? null, // format "lat -1,12345, lng 114,54321" dari GPS (titik desimal standar koordinat)
       koridor_km: null,
       waktu_kejadian: os?.created_at ?? wb?.weighed_at ?? rem.created_at,

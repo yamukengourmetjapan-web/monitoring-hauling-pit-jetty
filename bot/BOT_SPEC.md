@@ -117,6 +117,9 @@ Ringkasan memakai angka `build_stats()` (total ton hari itu, ritase
 CLOSE/OPEN, overspeed/overweight hari itu, per vendor, status ON-TRACK /
 TERTINGGAL). Bila target hari itu belum ada di `daily_targets`, ringkasan
 menyebut sumbernya: "default pengawas (file SPO belum diimpor)".
+Pengecualian: ringkasan EOM memakai `build_eom_stats()` — agregat
+seluruh periode 26–25 (total ton, total target SPO periode, ritase,
+overspeed/overweight, per vendor) — bukan angka satu hari.
 
 ## 4. Siapa menerima apa
 

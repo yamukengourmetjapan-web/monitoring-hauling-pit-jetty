@@ -3,6 +3,7 @@
 // supaya aplikasi bisa dicoba sebelum Supabase dihubungkan. Banner demo tampil di UI.
 import { getSupabase, isSupabaseConfigured } from './supabase';
 import { normalizeSuratJalan, duplicateSuratJalanMessage } from './validation';
+import { formatID } from './constants';
 import { DEMO_TRIPS, DEMO_REMINDERS, DEMO_OVERSPEED, DEMO_DT, type DemoTrip } from './seed';
 
 /** Cek duplikat Nomor Surat Jalan (ternormalisasi). Kembalikan info ritase pemakai bila ada. */
@@ -58,6 +59,7 @@ export interface ReminderView {
 
 const LS_TRIPS = 'mh_demo_trips_v1';
 const LS_REMINDERS = 'mh_demo_reminders_v1';
+const LS_MASTER_DT = 'mh_demo_master_dt';
 
 const LS_REM_STATUS = 'mh_demo_rem_status';
 
@@ -144,12 +146,26 @@ export async function loadOverspeed(): Promise<any[]> {
 export interface MasterDt { code: string; vendor: string; capacity_ton: number; imei?: string | null; }
 
 /** Daftar DT master: dari Supabase (master_dt) bila terkonfigurasi,
- *  kalau tidak -> DEMO_DT (mode demo, jelas di UI). Dipakai form ritase
- *  supaya DT baru yang ditambah Admin Pengawas bisa dipilih. */
+ *  kalau tidak -> DEMO_DT (mode demo, jelas di UI) + DT demo yang ditambah
+ *  Admin lewat Master Data (localStorage mh_demo_master_dt — ditulis
+ *  app/master/page.tsx). Dipakai form ritase supaya DT baru yang ditambah
+ *  Admin Pengawas bisa dipilih. */
 export async function loadMasterDt(): Promise<MasterDt[]> {
   const fallback = DEMO_DT.map((d) => ({ ...d }));
   const sb = getSupabase();
-  if (!sb) return fallback;
+  if (!sb) {
+    // Mode demo: gabungkan DT lokal (per kode; entri lokal menimpa seed
+    // bila kodenya sama) — sebelumnya daftar ini hilang tiap refresh
+    // karena mh_demo_master_dt tidak pernah dibaca di sini.
+    try {
+      const extra = JSON.parse(localStorage.getItem(LS_MASTER_DT) || '[]') as MasterDt[];
+      const map = new Map<string, MasterDt>(fallback.map((d) => [d.code, d]));
+      extra.forEach((d) => {
+        if (d?.code) map.set(d.code, { code: d.code, vendor: d.vendor ?? '-', capacity_ton: Number(d.capacity_ton ?? 0), imei: d.imei ?? null });
+      });
+      return Array.from(map.values());
+    } catch { return fallback; }
+  }
   const { data, error } = await sb.from('master_dt')
     .select('code,capacity_ton,imei,master_vendors(name)').order('code', { ascending: true });
   if (error || !data) return fallback;
@@ -225,12 +241,24 @@ export async function saveWeighbridge(input: {
       // Simpan SEMUA baris yang berubah, termasuk ritase contoh (is_seed) yang
       // baru ditimbang — memfilter !is_seed membuang update CLOSE-nya sehingga
       // ritase contoh kembali OPEN setelah refresh.
-      const extra = updated.filter((x) => !x.is_seed || x.id === t.id);
+      // PENTING: simpan juga baris seed yang SUDAH berubah sebelumnya (mis.
+      // 260900010 yang sudah CLOSE dari penimbangan lalu) — filter lama
+      // `!is_seed || id === t.id` membuangnya saat ritase NON-seed ditimbang
+      // berikutnya, sehingga status CLOSE contoh itu hilang. Kriteria yang
+      // benar: simpan baris bila non-seed ATAU isinya berbeda dari seed
+      // aslinya (perubahan nyata), bukan hanya bila itu ritase yang baru
+      // ditimbang.
+      const seedById = new Map((DEMO_TRIPS as TripView[]).map((s) => [s.id, s]));
+      const extra = updated.filter((x) => {
+        if (!x.is_seed) return true;
+        const seed = seedById.get(x.id);
+        return !seed || JSON.stringify(seed) !== JSON.stringify(x);
+      });
       localStorage.setItem(LS_TRIPS, JSON.stringify(extra));
       const overweight = netto > t.dt_capacity_ton;
       if (overweight) {
         const rems = demoReminders();
-        const r: ReminderView = { id: 'rem-' + Date.now(), type: 'OVERWEIGHT', dt_code: t.dt_code, driver: input.driver, vendor: t.vendor, message: `REMINDER OVERWEIGHT — ${t.dt_code} (${t.vendor}), driver ${input.driver}: NETTO ${netto.toFixed(2)} ton melebihi kapasitas ${t.dt_capacity_ton.toFixed(2)} ton (Surat Jalan ${input.surat_jalan}). Mohon kurangi muatan ritase berikutnya.`, status: 'BARU', created_at: new Date().toISOString() };
+        const r: ReminderView = { id: 'rem-' + Date.now(), type: 'OVERWEIGHT', dt_code: t.dt_code, driver: input.driver, vendor: t.vendor, message: `REMINDER OVERWEIGHT — ${t.dt_code} (${t.vendor}), driver ${input.driver}: NETTO ${formatID(netto, 2)} ton melebihi kapasitas ${formatID(t.dt_capacity_ton, 2)} ton (Surat Jalan ${input.surat_jalan}). Mohon kurangi muatan ritase berikutnya.`, status: 'BARU', created_at: new Date().toISOString() };
         localStorage.setItem(LS_REMINDERS, JSON.stringify([...rems.filter((x) => !String(x.id).startsWith('rem-seed')), r]));
       }
       return { ok: true, netto_ton: netto, overweight };

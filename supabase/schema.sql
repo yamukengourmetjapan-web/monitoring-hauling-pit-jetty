@@ -193,6 +193,15 @@ create table if not exists public.road_segments (
   avg_speed_kmh numeric(5,1),
   stop_count integer not null default 0,
   sample_count integer not null default 0,
+  -- Kolom skor ROADIQ (migrasi 002) — ditulis LANGSUNG di definisi tabel
+  -- supaya deploy baru dari schema.sql saja sudah lengkap (tanpa 002 pun
+  -- kolom ini ada). Migrasi 002 tetap idempotent (add column if not exists)
+  -- untuk DB lama yang dibuat dari schema.sql versi sebelum ini.
+  priority_score numeric(5,2),           -- skor prioritas ROADIQ 0-10
+  median_anomaly_score numeric(6,3),    -- median skor anomali getaran
+  observation_count integer not null default 0, -- jumlah observasi segmen
+  confidence text,                       -- "HIGH" / "MEDIUM" / "LOW"
+  geometry jsonb,                        -- GeoJSON LineString [lng, lat]
   computed_at timestamptz not null default now()
 );
 -- TIDAK ADA unique(segment_no) global: segmen ROADIQ dan GPS berbagi tabel

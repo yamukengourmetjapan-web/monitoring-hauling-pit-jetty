@@ -12,6 +12,7 @@ interface Pos { imei: string; dt_code: string | null; lat: number; lng: number; 
 export default function PetaPage() {
   const [positions, setPositions] = useState<Pos[]>([]);
   const [segments, setSegments] = useState<any[]>([]);
+  const [segStatus, setSegStatus] = useState('');
   const [route, setRoute] = useState<{ lat: number; lng: number }[]>([]);
   const [status, setStatus] = useState('Memuat…');
   const [configured, setConfigured] = useState(false);
@@ -32,6 +33,7 @@ export default function PetaPage() {
       const segRes = await fetchWithAuth('/api/road-segments', { cache: 'no-store' });
       const segJson = await segRes.json();
       setSegments(segJson.segments ?? []);
+      setSegStatus(segJson.status ?? '');
     } catch { setSegments([]); }
     void loadTrips().then(setTrips);
     const sb = getSupabase();
@@ -97,6 +99,9 @@ export default function PetaPage() {
       )}
       {demoCorridor && (
         <div className="banner"><b>Koridor di peta ini CONTOH.</b> Titik Pit memakai titik acuan Tangucin dan Jetty memakai titik contoh — keduanya harus diganti Admin Pengawas dengan koordinat survei Pit Durian &amp; Jetty di halaman Pengaturan.</div>
+      )}
+      {segStatus === 'no_geofence' && segments.length > 0 && (
+        <div className="alert warn"><b>Koordinat Pit belum diisi</b> — segmen GPS 100 m belum bisa dihitung, tapi segmen ROADIQ yang sudah tersimpan tetap tampil di peta (punya geometri + skor sendiri).</div>
       )}
 
       <div className="card">

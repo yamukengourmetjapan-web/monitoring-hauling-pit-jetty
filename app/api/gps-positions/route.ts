@@ -31,8 +31,15 @@ export async function GET(req: Request) {
   if (imei) {
     // Jendela harian dalam WIB (+07:00), bukan UTC — tanggal "hari ini"
     // 00:00–06:59 WIB sebelumnya jatuh ke hari UTC sebelumnya.
+    // Batas akhir hari = < 00:00:00 hari BERIKUT (bukan <= 23:59:59):
+    // detik 23:59:59.xxx sebelumnya terlewat oleh .lt(...T23:59:59).
+    // Hitung hari berikut dari komponen kalender (aritmetika UTC supaya
+    // tidak bergantung zona lokal mesin).
+    const parts = date.split('-').map(Number);
+    const nextDay = new Date(Date.UTC(parts[0], (parts[1] ?? 1) - 1, (parts[2] ?? 1) + 1));
+    const nextISO = `${nextDay.getUTCFullYear()}-${String(nextDay.getUTCMonth() + 1).padStart(2, '0')}-${String(nextDay.getUTCDate()).padStart(2, '0')}`;
     const { data, error } = await admin.from('gps_positions').select('*')
-      .eq('imei', imei).gte('recorded_at', `${date}T00:00:00+07:00`).lt('recorded_at', `${date}T23:59:59+07:00`)
+      .eq('imei', imei).gte('recorded_at', `${date}T00:00:00+07:00`).lt('recorded_at', `${nextISO}T00:00:00+07:00`)
       .order('recorded_at', { ascending: true }).limit(2000);
     if (error) return NextResponse.json({ configured: true, status: 'error', message: error.message, positions: [], route: [] }, { status: 500 });
     return NextResponse.json({ configured: true, status: 'ok', positions: [], route: data ?? [] });

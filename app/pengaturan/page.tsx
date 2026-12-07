@@ -72,11 +72,12 @@ export default function PengaturanPage() {
       <div className="card">
         <h2>GPS — gpsserver.id</h2>
         <p className="muted">
-          Polling otomatis tiap menit via Vercel Cron → <code>/api/gps-poll</code> (OBJECT_GET_LOCATIONS,*).
-          API key dibaca dari environment variable <code>GPS_API_KEY</code> di Vercel — bukan password, dan tidak pernah disimpan di repo.
+          Polling otomatis tiap menit dijadwalkan dari luar (cron eksternal / penjadwal manual) → <code>/api/gps-poll</code> (OBJECT_GET_LOCATIONS,*).
+          API key dibaca dari environment variable <code>GPS_API_KEY</code> di Netlify — bukan password, dan tidak pernah disimpan di repo.
           Kalau key belum ada, polling mengembalikan <code>not_configured</code> dan tidak mengarang posisi.
         </p>
-        <button className="btn secondary" onClick={() => void pollGps()} disabled={gpsBusy}>{gpsBusy ? 'Memanggil…' : 'Poll GPS sekarang'}</button>
+        <button className="btn secondary" onClick={() => void pollGps()} disabled={!isAdmin || gpsBusy}>{gpsBusy ? 'Memanggil…' : 'Poll GPS sekarang'}</button>
+        {!isAdmin && <p className="muted">Hanya Admin Pengawas yang boleh memicu poll GPS (operasi tulis). Peran kamu ({role}) hanya boleh membaca.</p>}
         {gpsMsg && <div className="alert ok" style={{ marginTop: 10 }}>{gpsMsg}</div>}
         <p className="muted">Cek juga: mapping IMEI → Nomor DT di Master Data, dan koneksi internet/GSM di Pit–Jetty (update posisi tiap 10 detik dari vendor).</p>
       </div>

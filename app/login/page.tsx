@@ -36,7 +36,7 @@ export default function LoginPage() {
       ) : (
         <div>
           <div className="alert warn">Supabase belum dikonfigurasi (env kosong). Ini mode demo: tidak ada login sungguhan. Pilih peran lewat dropdown di pojok kanan atas untuk mencoba tiap peran.</div>
-          <p className="muted">Untuk produksi: isi NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_ANON_KEY di Vercel, lalu buat akun Admin Pengawas pertama (langkah di README_DEPLOY.md).</p>
+          <p className="muted">Untuk produksi: isi NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_ANON_KEY di Netlify, lalu buat akun Admin Pengawas pertama (langkah di README_DEPLOY.md).</p>
         </div>
       )}
     </div>

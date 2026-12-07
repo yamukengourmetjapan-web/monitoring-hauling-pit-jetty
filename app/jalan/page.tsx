@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatWIB, formatID, ROADIQ_PRIORITY_ALERT, ROADIQ_PRIORITY_WATCH, ROADIQ_PRIORITY_MAX } from '../../lib/constants';
 import { fetchWithAuth } from '../../lib/supabase';
+import { segmentRangeLabel, formatAvgSpeed } from '../../lib/segments';
 
 interface Segment {
   segment_no: number;
@@ -33,6 +34,7 @@ function rekomendasi(s: Segment): string {
 export default function JalanPage() {
   const [segments, setSegments] = useState<Segment[]>([]);
   const [status, setStatus] = useState('Memuat…');
+  const [segStatus, setSegStatus] = useState('');
   const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -40,6 +42,7 @@ export default function JalanPage() {
       const res = await fetchWithAuth('/api/road-segments', { cache: 'no-store' });
       const j = await res.json();
       setSegments(j.segments ?? []);
+      setSegStatus(j.status ?? '');
       setStatus(j.message ?? j.status ?? '');
     } catch {
       setStatus('Gagal memuat data segmen jalan.');
@@ -69,7 +72,13 @@ export default function JalanPage() {
   return (
     <div>
       <h1 style={{ margin: '4px 0 2px' }}>Kondisi Jalan — Perbaikan Segmen</h1>
-      <p className="muted">Segmen jalan Pit → Jetty per 100 meter, diurutkan dari yang paling perlu diperbaiki. Refresh otomatis 30 detik.</p>
+      <p className="muted">Segmen jalan Pit → Jetty, diurutkan dari yang paling perlu diperbaiki. Segmen GPS = 100 m; segmen ROADIQ = 20 m (label jarak memakai panjang sebenarnya tiap segmen). Refresh otomatis 30 detik.</p>
+
+      {loaded && segStatus === 'no_geofence' && segments.length > 0 && (
+        <div className="alert warn">
+          <b>Koordinat Pit belum diisi</b> — segmen GPS 100 m belum bisa dihitung. Yang tampil di bawah adalah <b>segmen ROADIQ yang sudah tersimpan</b> (punya geometri + skor sendiri, tidak butuh koordinat Pit). Isi koordinat Pit di Pengaturan supaya segmen GPS ikut muncul.
+        </div>
+      )}
 
       <div className="card">
         <p style={{ marginTop: 0 }}>
@@ -91,8 +100,12 @@ export default function JalanPage() {
           <p className="muted">Memuat data segmen jalan…</p>
         ) : segments.length === 0 ? (
           <div className="alert warn">
-            <b>Belum ada data ROADIQ — segmen jalan akan muncul setelah HP ROADIQ di DT mengirim data.</b>
-            <br />Pastikan aplikasi ROADIQ di HP DT aktif dan mengirim lokasi + getaran ke endpoint ingest, lalu tunggu kiriman berikutnya (tiap ~30 menit).
+            {segStatus === 'no_geofence' ? (
+              <><b>Koordinat Pit belum diisi pengawas di Pengaturan</b> — segmen GPS 100 m belum bisa dihitung, dan belum ada segmen ROADIQ tersimpan. Isi koordinat Pit di Pengaturan, atau pastikan HP ROADIQ di DT sudah mengirim data.</>
+            ) : (
+              <><b>Belum ada data ROADIQ — segmen jalan akan muncul setelah HP ROADIQ di DT mengirim data.</b>
+              <br />Pastikan aplikasi ROADIQ di HP DT aktif dan mengirim lokasi + getaran ke endpoint ingest, lalu tunggu kiriman berikutnya (tiap ~30 menit).</>
+            )}
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
@@ -100,16 +113,15 @@ export default function JalanPage() {
             <thead><tr><th>Segmen</th><th>Skor prioritas (0–10)</th><th>Keyakinan</th><th>Observasi</th><th>Kecepatan rata-rata</th><th>Berhenti</th><th>Rekomendasi</th></tr></thead>
             <tbody>
               {sorted.map((s) => {
-                const start = Number(s.distance_from_pit_m) || 0;
                 const obs = s.observation_count ?? s.sample_count ?? null;
                 const rec = rekomendasi(s);
                 return (
                   <tr key={s.segment_key ?? `gps:${s.segment_no}`}>
-                    <td><b>Segmen {s.segment_no}</b> · {start.toLocaleString('id-ID')}–{(start + 100).toLocaleString('id-ID')} m</td>
+                    <td><b>Segmen {s.segment_no}</b> · {segmentRangeLabel(s)}</td>
                     <td>{s.priority_score != null ? formatID(Number(s.priority_score), 2) : '—'}</td>
                     <td>{s.confidence ? String(s.confidence).toUpperCase() : '—'}</td>
                     <td>{obs != null ? obs : '—'}</td>
-                    <td>{s.avg_speed_kmh != null ? `${s.avg_speed_kmh} km/jam` : '—'}</td>
+                    <td>{formatAvgSpeed(s.avg_speed_kmh)}</td>
                     <td>{s.stop_count != null ? `${s.stop_count}x` : '—'}</td>
                     <td><b>{rec}</b></td>
                   </tr>

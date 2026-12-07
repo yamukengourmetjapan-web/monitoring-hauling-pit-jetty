@@ -1,0 +1,669 @@
+{
+ "_catatan": "Fixture TES EOM multi-hari — turunan seed-sample.json (26 Agu 2026) + 2 ritase CLOSE 27 Agu (20,00 + 25,00 ton) + 1 CLOSE 28 Agu (10,00 ton) + 1 OPEN 28 Agu. daily_targets: 26 Agu 300 / 27 Agu 100 / 28 Agu 200 ton, 29 Agu-25 Sep 0 ton/hari (tanpa rencana SPO). Ekspektasi agregat EOM 26 Agu-25 Sep 2026: aktual 213,71 / target 600,00 (35,6%), 8 CLOSE, 2 OPEN, 2 overspeed, 1 overweight; BPH 153,19 ton, MAS 60,52 ton.",
+ "daily_targets": [
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-08-26",
+   "target_ton": 300
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-08-27",
+   "target_ton": 100
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-08-28",
+   "target_ton": 200
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-08-29",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-08-30",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-08-31",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-01",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-02",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-03",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-04",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-05",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-06",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-07",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-08",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-09",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-10",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-11",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-12",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-13",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-14",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-15",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-16",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-17",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-18",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-19",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-20",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-21",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-22",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-23",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-24",
+   "target_ton": 0
+  },
+  {
+   "periode_eom": "2026-08-26_2026-09-25",
+   "sumber_file": "SPO (fixture EOM)",
+   "tanggal": "2026-09-25",
+   "target_ton": 0
+  }
+ ],
+ "gps_positions": [
+  {
+   "acc": true,
+   "dt_code": "DT026",
+   "imei": "869123456789012",
+   "lat": -1.15,
+   "lng": 114.6,
+   "recorded_at": "2026-08-26T14:10:00+07:00",
+   "speed_kmh": 38
+  },
+  {
+   "acc": true,
+   "dt_code": "DT026",
+   "imei": "869123456789012",
+   "lat": -1.15,
+   "lng": 114.6,
+   "recorded_at": "2026-08-26T14:15:00+07:00",
+   "speed_kmh": 0
+  },
+  {
+   "acc": true,
+   "dt_code": "DT026",
+   "imei": "869123456789012",
+   "lat": -1.15,
+   "lng": 114.6,
+   "recorded_at": "2026-08-26T14:20:00+07:00",
+   "speed_kmh": 0
+  },
+  {
+   "acc": true,
+   "dt_code": "DT026",
+   "imei": "869123456789012",
+   "lat": -1.15,
+   "lng": 114.6,
+   "recorded_at": "2026-08-26T14:28:00+07:00",
+   "speed_kmh": 0
+  },
+  {
+   "acc": true,
+   "dt_code": "DT819",
+   "imei": "869123456789013",
+   "lat": -1.1378,
+   "lng": 114.5815,
+   "recorded_at": "2026-08-26T14:25:00+07:00",
+   "speed_kmh": 35
+  },
+  {
+   "acc": true,
+   "dt_code": "DT819",
+   "imei": "869123456789013",
+   "lat": -1.1378,
+   "lng": 114.5815,
+   "recorded_at": "2026-08-26T14:26:00+07:00",
+   "speed_kmh": 0
+  },
+  {
+   "acc": true,
+   "dt_code": "DT819",
+   "imei": "869123456789013",
+   "lat": -1.1378,
+   "lng": 114.5815,
+   "recorded_at": "2026-08-26T14:28:00+07:00",
+   "speed_kmh": 0
+  }
+ ],
+ "master_dt": [
+  {
+   "capacity_ton": 30,
+   "code": "DT023",
+   "id": "dt-dt023",
+   "imei": null,
+   "vendor_id": "v-bph"
+  },
+  {
+   "capacity_ton": 32,
+   "code": "DT025",
+   "id": "dt-dt025",
+   "imei": null,
+   "vendor_id": "v-bph"
+  },
+  {
+   "capacity_ton": 32,
+   "code": "DT026",
+   "id": "dt-dt026",
+   "imei": "869123456789012",
+   "vendor_id": "v-bph"
+  },
+  {
+   "capacity_ton": 32,
+   "code": "DT029",
+   "id": "dt-dt029",
+   "imei": null,
+   "vendor_id": "v-bph"
+  },
+  {
+   "capacity_ton": 36,
+   "code": "DT819",
+   "id": "dt-dt819",
+   "imei": "869123456789013",
+   "vendor_id": "v-mas"
+  },
+  {
+   "capacity_ton": 36,
+   "code": "DT807",
+   "id": "dt-dt807",
+   "imei": null,
+   "vendor_id": "v-mas"
+  },
+  {
+   "capacity_ton": 36,
+   "code": "DT822",
+   "id": "dt-dt822",
+   "imei": null,
+   "vendor_id": "v-mas"
+  }
+ ],
+ "master_vendors": [
+  {
+   "id": "v-bph",
+   "name": "PT.BPH"
+  },
+  {
+   "id": "v-bbp",
+   "name": "PT.BBP"
+  },
+  {
+   "id": "v-mas",
+   "name": "PT.MAS"
+  },
+  {
+   "id": "v-lhl",
+   "name": "PT.LHL"
+  }
+ ],
+ "overspeed_events": [
+  {
+   "created_at": "2026-08-26T06:20:00+07:00",
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_code": "DT026",
+   "duration_s": 14,
+   "id": "ov-001",
+   "limit_kmh": 40,
+   "location": "Segmen 12 (koridor Pit-Jetty)",
+   "speed_kmh": 47,
+   "trip_id": null,
+   "vendor_name": "PT.BPH",
+   "zone": "Haul bermuatan"
+  },
+  {
+   "created_at": "2026-08-27T09:20:00+07:00",
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_code": "DT025",
+   "duration_s": 12,
+   "id": "ov-002",
+   "limit_kmh": 40,
+   "location": "Segmen 12 (koridor Pit-Jetty)",
+   "speed_kmh": 45,
+   "trip_id": "t-101",
+   "vendor_name": "PT.BPH",
+   "zone": "Haul bermuatan"
+  }
+ ],
+ "reminders": [],
+ "settings": [
+  {
+   "daily_target_ton": 0,
+   "id": 1,
+   "jetty_lat": null,
+   "jetty_lng": null,
+   "pit_lat": -1.1378,
+   "pit_lng": 114.5815,
+   "speed_limit_empty": 50,
+   "speed_limit_loaded": 40,
+   "speed_limit_pit": 25,
+   "work_end_hour": 18,
+   "work_start_hour": 6
+  }
+ ],
+ "trips": [
+  {
+   "created_at": "2026-08-26T05:04:00+07:00",
+   "driver_id": null,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_id": "dt-dt023",
+   "dumping_location": "RL39 ROM B",
+   "excavator_id": "e-cek67",
+   "id": "t-001",
+   "is_seed": true,
+   "jam_keluar_tambang": "2026-08-26T06:32:00+07:00",
+   "jam_masuk_tambang": "2026-08-26T05:04:00+07:00",
+   "loader_owner": "CSMU",
+   "quality_id": "q-lsla",
+   "seam_id": "s-b27",
+   "shift": "Shift 1",
+   "status": "CLOSE",
+   "surat_jalan": "260900001",
+   "trip_date": "2026-08-26",
+   "vendor_id": "v-bph"
+  },
+  {
+   "created_at": "2026-08-26T05:07:00+07:00",
+   "driver_id": null,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_id": "dt-dt026",
+   "dumping_location": "RL39 ROM B",
+   "excavator_id": "e-cek67",
+   "id": "t-002",
+   "is_seed": true,
+   "jam_keluar_tambang": "2026-08-26T06:41:00+07:00",
+   "jam_masuk_tambang": "2026-08-26T05:07:00+07:00",
+   "loader_owner": "CSMU",
+   "quality_id": "q-lsla",
+   "seam_id": "s-b27",
+   "shift": "Shift 1",
+   "status": "CLOSE",
+   "surat_jalan": "260900002",
+   "trip_date": "2026-08-26",
+   "vendor_id": "v-bph"
+  },
+  {
+   "created_at": "2026-08-26T05:08:00+07:00",
+   "driver_id": null,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_id": "dt-dt025",
+   "dumping_location": "RL39 ROM B",
+   "excavator_id": "e-cek67",
+   "id": "t-003",
+   "is_seed": true,
+   "jam_keluar_tambang": "2026-08-26T06:51:00+07:00",
+   "jam_masuk_tambang": "2026-08-26T05:08:00+07:00",
+   "loader_owner": "CSMU",
+   "quality_id": "q-lsla",
+   "seam_id": "s-b27",
+   "shift": "Shift 1",
+   "status": "CLOSE",
+   "surat_jalan": "260900003",
+   "trip_date": "2026-08-26",
+   "vendor_id": "v-bph"
+  },
+  {
+   "created_at": "2026-08-26T05:09:00+07:00",
+   "driver_id": null,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_id": "dt-dt029",
+   "dumping_location": "RL39 ROM B",
+   "excavator_id": "e-cek67",
+   "id": "t-004",
+   "is_seed": true,
+   "jam_keluar_tambang": "2026-08-26T06:58:00+07:00",
+   "jam_masuk_tambang": "2026-08-26T05:09:00+07:00",
+   "loader_owner": "CSMU",
+   "quality_id": "q-lsla",
+   "seam_id": "s-b27",
+   "shift": "Shift 1",
+   "status": "CLOSE",
+   "surat_jalan": "260900004",
+   "trip_date": "2026-08-26",
+   "vendor_id": "v-bph"
+  },
+  {
+   "created_at": "2026-08-26T05:13:00+07:00",
+   "driver_id": null,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_id": "dt-dt819",
+   "dumping_location": "RL39 ROM B",
+   "excavator_id": "e-cek67",
+   "id": "t-005",
+   "is_seed": true,
+   "jam_keluar_tambang": "2026-08-26T07:25:00+07:00",
+   "jam_masuk_tambang": "2026-08-26T05:13:00+07:00",
+   "loader_owner": "CSMU",
+   "quality_id": "q-lsla",
+   "seam_id": "s-b27",
+   "shift": "Shift 1",
+   "status": "CLOSE",
+   "surat_jalan": "260900005",
+   "trip_date": "2026-08-26",
+   "vendor_id": "v-mas"
+  },
+  {
+   "created_at": "2026-08-26T07:10:00+07:00",
+   "driver_id": null,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_id": "dt-dt026",
+   "dumping_location": "RL39 ROM B",
+   "excavator_id": "e-cek62",
+   "id": "t-010",
+   "is_seed": true,
+   "jam_keluar_tambang": "2026-08-26T08:05:00+07:00",
+   "jam_masuk_tambang": "2026-08-26T07:10:00+07:00",
+   "loader_owner": "CSMU",
+   "quality_id": "q-lsha",
+   "seam_id": "s-b17",
+   "shift": "Shift 1",
+   "status": "OPEN",
+   "surat_jalan": "260900010",
+   "trip_date": "2026-08-26",
+   "vendor_id": "v-bbp"
+  },
+  {
+   "created_at": "2026-08-27T05:05:00+07:00",
+   "driver_id": null,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_id": "dt-dt025",
+   "dumping_location": "RL39 ROM B",
+   "excavator_id": "e-cek67",
+   "id": "t-101",
+   "is_seed": true,
+   "jam_keluar_tambang": "2026-08-27T06:40:00+07:00",
+   "jam_masuk_tambang": "2026-08-27T05:05:00+07:00",
+   "loader_owner": "CSMU",
+   "quality_id": "q-lsla",
+   "seam_id": "s-b27",
+   "shift": "Shift 1",
+   "status": "CLOSE",
+   "surat_jalan": "260900101",
+   "trip_date": "2026-08-27",
+   "vendor_id": "v-bph"
+  },
+  {
+   "created_at": "2026-08-27T05:06:00+07:00",
+   "driver_id": null,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_id": "dt-dt819",
+   "dumping_location": "RL39 ROM B",
+   "excavator_id": "e-cek67",
+   "id": "t-102",
+   "is_seed": true,
+   "jam_keluar_tambang": "2026-08-27T07:00:00+07:00",
+   "jam_masuk_tambang": "2026-08-27T05:06:00+07:00",
+   "loader_owner": "CSMU",
+   "quality_id": "q-lsla",
+   "seam_id": "s-b27",
+   "shift": "Shift 1",
+   "status": "CLOSE",
+   "surat_jalan": "260900102",
+   "trip_date": "2026-08-27",
+   "vendor_id": "v-mas"
+  },
+  {
+   "created_at": "2026-08-28T05:05:00+07:00",
+   "driver_id": null,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_id": "dt-dt023",
+   "dumping_location": "RL39 ROM B",
+   "excavator_id": "e-cek67",
+   "id": "t-103",
+   "is_seed": true,
+   "jam_keluar_tambang": "2026-08-28T06:40:00+07:00",
+   "jam_masuk_tambang": "2026-08-28T05:05:00+07:00",
+   "loader_owner": "CSMU",
+   "quality_id": "q-lsla",
+   "seam_id": "s-b27",
+   "shift": "Shift 1",
+   "status": "CLOSE",
+   "surat_jalan": "260900103",
+   "trip_date": "2026-08-28",
+   "vendor_id": "v-bph"
+  },
+  {
+   "created_at": "2026-08-28T07:10:00+07:00",
+   "driver_id": null,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "dt_id": "dt-dt026",
+   "dumping_location": "RL39 ROM B",
+   "excavator_id": "e-cek62",
+   "id": "t-104",
+   "is_seed": true,
+   "jam_keluar_tambang": "2026-08-28T08:05:00+07:00",
+   "jam_masuk_tambang": "2026-08-28T07:10:00+07:00",
+   "loader_owner": "CSMU",
+   "quality_id": "q-lsha",
+   "seam_id": "s-b17",
+   "shift": "Shift 1",
+   "status": "OPEN",
+   "surat_jalan": "260900104",
+   "trip_date": "2026-08-28",
+   "vendor_id": "v-bbp"
+  }
+ ],
+ "weighbridge": [
+  {
+   "bruto_ton": 46.02,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "id": "w-001",
+   "netto_ton": 30.49,
+   "no_surat_timbangan": "17753/1",
+   "tara_ton": 15.53,
+   "tempat_timbang": "WB1",
+   "trip_id": "t-001",
+   "weighed_at": "2026-08-26T06:35:00+07:00",
+   "weighed_by_name": "TUWAH"
+  },
+  {
+   "bruto_ton": 47.23,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "id": "w-002",
+   "netto_ton": 31.48,
+   "no_surat_timbangan": "17754/1",
+   "tara_ton": 15.75,
+   "tempat_timbang": "WB1",
+   "trip_id": "t-002",
+   "weighed_at": "2026-08-26T06:50:00+07:00",
+   "weighed_by_name": "TUWAH"
+  },
+  {
+   "bruto_ton": 46.52,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "id": "w-003",
+   "netto_ton": 30.88,
+   "no_surat_timbangan": "17755/1",
+   "tara_ton": 15.64,
+   "tempat_timbang": "WB1",
+   "trip_id": "t-003",
+   "weighed_at": "2026-08-26T13:20:00+07:00",
+   "weighed_by_name": "WAWAN"
+  },
+  {
+   "bruto_ton": 45.97,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "id": "w-004",
+   "netto_ton": 30.34,
+   "no_surat_timbangan": "17756/1",
+   "tara_ton": 15.63,
+   "tempat_timbang": "WB1",
+   "trip_id": "t-004",
+   "weighed_at": "2026-08-26T14:10:00+07:00",
+   "weighed_by_name": "WAWAN"
+  },
+  {
+   "bruto_ton": 54.48,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "id": "w-005",
+   "netto_ton": 35.52,
+   "no_surat_timbangan": "17766/1",
+   "tara_ton": 18.96,
+   "tempat_timbang": "WB1",
+   "trip_id": "t-005",
+   "weighed_at": "2026-08-26T15:05:00+07:00",
+   "weighed_by_name": "TUWAH"
+  },
+  {
+   "bruto_ton": 35.75,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "id": "w-101",
+   "netto_ton": 20.0,
+   "no_surat_timbangan": "17767/1",
+   "tara_ton": 15.75,
+   "tempat_timbang": "WB1",
+   "trip_id": "t-101",
+   "weighed_at": "2026-08-27T07:00:00+07:00",
+   "weighed_by_name": "TUWAH"
+  },
+  {
+   "bruto_ton": 43.96,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "id": "w-102",
+   "netto_ton": 25.0,
+   "no_surat_timbangan": "17768/1",
+   "tara_ton": 18.96,
+   "tempat_timbang": "WB1",
+   "trip_id": "t-102",
+   "weighed_at": "2026-08-27T08:00:00+07:00",
+   "weighed_by_name": "TUWAH"
+  },
+  {
+   "bruto_ton": 25.53,
+   "driver_name": "BELUM DIKONFIRMASI",
+   "id": "w-103",
+   "netto_ton": 10.0,
+   "no_surat_timbangan": "17769/1",
+   "tara_ton": 15.53,
+   "tempat_timbang": "WB1",
+   "trip_id": "t-103",
+   "weighed_at": "2026-08-28T07:30:00+07:00",
+   "weighed_by_name": "WAWAN"
+  }
+ ]
+}

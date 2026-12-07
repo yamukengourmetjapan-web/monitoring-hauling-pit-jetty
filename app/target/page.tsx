@@ -29,20 +29,32 @@ interface SkippedRow { baris: number; alasan: string; }
 
 function excelSerialToISO(n: number): string | null {
   if (!Number.isFinite(n) || n < 20000 || n > 80000) return null;
+  // Serial -> tengah malam UTC -> ISO: aman di zona waktu apa pun, karena
+  // tanggalnya memang tanggal UTC itu (bukan tanggal lokal yang digeser).
   const d = new Date(Math.round((n - 25569) * 86400 * 1000));
   return d.toISOString().slice(0, 10);
+}
+/** YYYY-MM-DD dari KOMPONEN LOKAL Date (bukan toISOString/UTC).
+ *  XLSX dengan cellDates:true memberi Date jam lokal — toISOString() di
+ *  browser WIB memundurkan tanggal 1 hari (00:00 WIB = 17:00 UTC kemarin). */
+function dateToLocalISO(d: Date): string | null {
+  if (Number.isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 function parseDateCell(v: unknown): string | null {
   if (v == null || v === '') return null;
   if (typeof v === 'number') return excelSerialToISO(v);
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (v instanceof Date) return dateToLocalISO(v);
   const t = String(v).trim();
   const m = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
   if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
   const iso = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (iso) return iso[0];
   const d = new Date(t);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  return dateToLocalISO(d);
 }
 function parseTargetCell(v: unknown): number | null {
   if (v == null || v === '') return null;

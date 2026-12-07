@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getSupabaseAdmin, getRequestUser, isCronOrSession, isSupabaseConfigured } from '../../../lib/supabase';
+import { getSupabaseAdmin, getRequestUser, isCronOrAdmin, isSupabaseConfigured } from '../../../lib/supabase';
 import { haversineM } from '../../../lib/gps';
+import { classifySegmentUpsertError } from '../../../lib/segment-errors';
 
 // Segmen jalan ala RoadIQ per 100 m di koridor Pit-Jetty.
 // Dihitung dari gps_positions: kecepatan rata-rata, jumlah berhenti (speed < 3 km/jam),
@@ -69,16 +70,30 @@ export async function GET(req: Request) {
     return NextResponse.json({ configured: true, status: 'unauthorized', message: 'Butuh login: lampirkan token sesi Supabase (Authorization: Bearer <access_token>).', segments: [] }, { status: 401 });
   }
   const { data: settings } = await admin.from('settings').select('pit_lat,pit_lng').eq('id', 1).single();
-  if (!settings?.pit_lat || !settings?.pit_lng) {
-    return NextResponse.json({ configured: true, status: 'no_geofence', message: 'Koordinat Pit belum diisi pengawas di Pengaturan — segmen tidak bisa dihitung.', segments: [] });
-  }
+  const hasGeofence = !!(settings?.pit_lat && settings?.pit_lng);
 
-  // Read-only: kembalikan baris tersimpan (GPS + ROADIQ). Bila tabel masih
-  // kosong, hitung in-memory dari gps_positions TANPA menulis DB.
+  // Segmen tersimpan SELALU dibaca dulu — segmen ROADIQ sudah punya
+  // geometri GeoJSON + priority_score sendiri dan TIDAK butuh koordinat Pit.
+  // "no_geofence" hanya berarti "segmen GPS 100 m belum bisa dihitung",
+  // BUKAN "tidak ada segmen sama sekali": segmen ROADIQ tersimpan tetap
+  // dikembalikan supaya peta/halaman jalan tidak kosong karenanya.
   const stored = await readStoredSegments(admin);
   if (stored && stored.length > 0) {
+    if (!hasGeofence) {
+      return NextResponse.json({
+        configured: true, status: 'no_geofence',
+        message: 'Koordinat Pit belum diisi pengawas di Pengaturan — segmen GPS 100 m belum bisa dihitung. Yang tampil di bawah adalah segmen ROADIQ yang sudah tersimpan (punya geometri + skor sendiri).',
+        segments: stored,
+      });
+    }
     return NextResponse.json({ configured: true, status: 'ok', segments: stored });
   }
+  if (!hasGeofence) {
+    return NextResponse.json({ configured: true, status: 'no_geofence', message: 'Koordinat Pit belum diisi pengawas di Pengaturan — segmen GPS 100 m belum bisa dihitung, dan belum ada segmen ROADIQ tersimpan.', segments: [] });
+  }
+
+  // Read-only: tabel masih kosong, hitung in-memory dari gps_positions
+  // TANPA menulis DB.
   try {
     const segments = await computeGpsSegments(admin, { lat: settings.pit_lat, lng: settings.pit_lng });
     return NextResponse.json({ configured: true, status: 'ok', segments });
@@ -88,7 +103,8 @@ export async function GET(req: Request) {
 }
 
 // POST /api/road-segments — hitung agregat GPS lalu upsert ke road_segments.
-// Pengganti tulis-di-GET yang lama. Auth: sesi login ATAU Bearer <CRON_SECRET>.
+// Pengganti tulis-di-GET yang lama. Auth: ADMIN PENGAWAS atau Bearer
+// <CRON_SECRET> (isCronOrAdmin) — PM/checker hanya boleh membaca.
 // Key space GPS: segment_key = "gps:<segment_no>" (unik per segmen 100 m),
 // terpisah dari key ROADIQ "$tripId:segment:$index" — upsert memakai
 // onConflict 'segment_key' (migrasi 002/003), bukan segment_no.
@@ -97,8 +113,8 @@ export async function POST(req: Request) {
   if (!isSupabaseConfigured || !admin) {
     return NextResponse.json({ configured: false, status: 'not_configured', message: 'GPS belum terhubung — segmen jalan kosong sampai GPS terhubung.', segments: [] });
   }
-  if (!(await isCronOrSession(req))) {
-    return NextResponse.json({ configured: true, status: 'unauthorized', message: 'Tidak diizinkan: POST /api/road-segments butuh token sesi login Supabase atau Bearer <CRON_SECRET>.', segments: [] }, { status: 401 });
+  if (!(await isCronOrAdmin(req))) {
+    return NextResponse.json({ configured: true, status: 'unauthorized', message: 'Tidak diizinkan: POST /api/road-segments hanya untuk Admin Pengawas atau Bearer <CRON_SECRET>. PM/checker hanya boleh membaca segmen.', segments: [] }, { status: 401 });
   }
   const { data: settings } = await admin.from('settings').select('pit_lat,pit_lng').eq('id', 1).single();
   if (!settings?.pit_lat || !settings?.pit_lng) {
@@ -125,13 +141,16 @@ export async function POST(req: Request) {
   }));
   const { error } = await admin.from('road_segments').upsert(upsertRows, { onConflict: 'segment_key' });
   if (error) {
-    // Degrade gracefully sampai migrasi 002/003 diterapkan: kolom
-    // segment_key belum ada (42703) -> kembalikan agregat tanpa menyimpan.
-    const code = (error as { code?: string }).code ?? '';
-    if (code === '42703') {
+    // Degrade gracefully sampai migrasi 002/003 diterapkan — sama seperti
+    // POST /api/roadiq-ingest: kolom segment_key belum ada (42703), index
+    // segment_key masih partial sehingga ON CONFLICT ditolak (42P10), atau
+    // unique(segment_no) global masih ada (23505). Ketiganya dijawab 200 +
+    // segments_note yang jujur, BUKAN 500 (lihat lib/segment-errors.ts).
+    const note = classifySegmentUpsertError(error);
+    if (note) {
       return NextResponse.json({
         configured: true, status: 'ok', segments,
-        segments_note: 'migrasi 002/003 belum diterapkan (kolom segment_key belum ada) — agregat dihitung tapi tidak tersimpan',
+        segments_note: note,
       });
     }
     return NextResponse.json({ status: 'error', message: error.message, segments }, { status: 500 });

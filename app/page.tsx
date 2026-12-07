@@ -25,9 +25,24 @@ export default function Dashboard() {
     const [t, r, s, dt] = await Promise.all([loadTrips(), loadReminders(), loadSettings(), loadDailyTargets()]);
     setTrips(t); setReminders(r); setSettings(s); setDailyTargets(dt);
     setUpdatedAt(new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' }));
+    // Dashboard HANYA MEMBACA status GPS terakhir (GET /api/gps-positions,
+    // read-only) — JANGAN PERNAH memicu /api/gps-poll dari sini: poll itu
+    // operasi TULIS (simpan posisi + bisa membuat reminder overspeed) dan
+    // interval 30 detik per tab sebelumnya memicu poll berulang + 401 terus
+    // di mode demo. Poll hanya dari aksi eksplisit: tombol "Poll GPS
+    // sekarang" di Pengaturan, atau cron eksternal.
     try {
-      const res = await fetchWithAuth('/api/gps-poll', { cache: 'no-store' });
-      if (res.ok) { const j = await res.json(); setGps({ status: j.status, message: j.message }); }
+      const res = await fetchWithAuth('/api/gps-positions', { cache: 'no-store' });
+      if (res.ok) {
+        const j = await res.json();
+        const n = (j.positions ?? []).length;
+        setGps({
+          status: j.status,
+          message: j.configured === false
+            ? (j.message ?? 'GPS belum terhubung')
+            : n > 0 ? `${n} DT terakhir tercatat` : (j.message ?? 'belum ada posisi tersimpan'),
+        });
+      }
     } catch { /* GPS opsional */ }
   }, []);
 
@@ -97,10 +112,10 @@ export default function Dashboard() {
       {demoMode() && (
         <div className="banner">
           <b>Mode demo (data contoh).</b> Supabase belum dikonfigurasi — angka di bawah ini dari 5 ritase contoh
-          Daily 26 Agt 2026 (ditandai “contoh”). Isi env Supabase di Vercel untuk data nyata. GPS: {gps ? `${gps.status} — ${gps.message}` : 'belum dicek'}.
+          Daily 26 Agt 2026 (ditandai “contoh”). Isi env Supabase di Netlify untuk data nyata. GPS: {gps ? `${gps.status} — ${gps.message}` : 'belum dicek'}.
         </div>
       )}
-      {!demoMode() && gps && <p className="muted">Status GPS gpsserver.id: <b>{gps.status}</b> — {gps.message}</p>}
+      {!demoMode() && gps && <p className="muted">Posisi GPS terakhir (hanya baca — dashboard tidak memicu poll): <b>{gps.status}</b> — {gps.message}</p>}
 
       <div className="grid kpi">
         <div className="card"><b>{totalTon.toLocaleString('id-ID', { maximumFractionDigits: 2 })} ton</b><span>Produksi (data tampil)</span></div>
